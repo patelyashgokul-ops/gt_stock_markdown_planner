@@ -480,4 +480,5 @@ class Dashboard(models.AbstractModel):
             raise ValidationError(_('Unsupported dashboard navigation target.'))
         scoped.env[model].check_access('read')
         return dict(type='ir.actions.act_window', name=_('Markdown reporting records'), res_model=model,
-            view_mode='list,form', domain=domain, context={'allowed_company_ids': [filters['company_id']]})
+            view_mode='list,form', views=[(False,'list'), (False,'form')], domain=domain,
+            context={'allowed_company_ids': [filters['company_id']]})

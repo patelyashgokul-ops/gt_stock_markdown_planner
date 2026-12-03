@@ -91,6 +91,7 @@ export class MarkdownDashboard extends Component {
     async open(target) {
         try {
             const action = await this.orm.call("gt.markdown.dashboard", "drilldown", [{ ...this.state.filters }, target]);
+            action.views ||= [[false, "list"], [false, "form"]];
             await this.action.doAction(action);
         } catch {
             this.notification.add("These records are unavailable. Check your company and reporting access.", { type: "warning" });
