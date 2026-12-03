@@ -83,6 +83,26 @@ class TestPublication(TestCampaign):
         with self.assertRaises(AccessError): c.write({'state':'active'})
         with self.assertRaises(AccessError): c.with_user(self.planner).action_cancel_published('Unauthorized cancellation')
 
+    def test_p4_review_wizard_revalidates_current_margin_and_identity(self):
+        self.quant()
+        c=self.approved().with_user(self.approver)
+        action=c.action_publication_review()
+        w=self.env['gt.markdown.publish.wizard'].with_user(self.approver).browse(action['res_id'])
+        w.action_validate()
+        self.assertEqual(w.margin_violation_count,0)
+        self.assertIn('Valid approved offer',w.validation_report)
+        self.product.standard_price=70
+        w.action_validate()
+        self.assertEqual(w.margin_violation_count,1)
+        with self.assertRaises(AccessError): w.write({'validation_report':'Forged success'})
+        with self.assertRaises(AccessError): w.with_user(self.admin).action_publish()
+        with self.assertRaises(ValidationError): w.action_publish()
+        w.acknowledged=True
+        with self.assertRaises(ValidationError): w.action_publish()
+        self.product.standard_price=60
+        w.action_publish()
+        self.assertEqual(c.state,'scheduled')
+
     def test_p4_conflict_scopes_and_intervals(self):
         """P4-T31..42,46: includes ancestor, quantities, open ends and touching dates."""
         self.quant()

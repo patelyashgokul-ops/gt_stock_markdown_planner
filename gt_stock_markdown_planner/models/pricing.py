@@ -38,7 +38,7 @@ class PricelistItem(models.Model):
     gt_markdown_campaign_id = fields.Many2one('gt.markdown.campaign', readonly=True, copy=False, ondelete='restrict', groups='gt_stock_markdown_planner.group_markdown_viewer')
     gt_markdown_publication_id = fields.Many2one('gt.markdown.publication', readonly=True, copy=False, ondelete='restrict', index=True, groups='gt_stock_markdown_planner.group_markdown_viewer')
     gt_markdown_publication_line_id = fields.Many2one('gt.markdown.publication.line', readonly=True, copy=False, ondelete='restrict', index=True, groups='gt_stock_markdown_planner.group_markdown_viewer')
-    gt_markdown_reference = fields.Char(readonly=True, copy=False)
+    gt_markdown_reference = fields.Char(readonly=True, copy=False, groups='gt_stock_markdown_planner.group_markdown_viewer')
     _markdown_line_unique = models.Constraint('UNIQUE(gt_markdown_publication_line_id)', 'One generated rule per publication product.')
 
     def _check_markdown_conflicts(self):

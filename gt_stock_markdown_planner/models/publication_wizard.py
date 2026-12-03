@@ -1,5 +1,6 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
+from .calculation import financial
 
 
 class PublishWizard(models.TransientModel):
@@ -53,8 +54,20 @@ class PublishWizard(models.TransientModel):
             report = _('Valid approved offer. Final publication repeats all checks.')
         except (ValidationError, UserError) as exc:
             report = str(exc)
+        margin_count = 0
+        try:
+            current = c._current()
+            for line in c.line_ids:
+                data = current.get(line.product_id.id)
+                if data:
+                    values, errors = financial(data['original_unit_price'], data['estimated_unit_cost'],
+                        line.proposed_discount_pct, max(line.minimum_margin_pct, data['minimum_margin_pct']),
+                        data['eligible_aging_qty'], c.currency_id)
+                    margin_count += bool(values and line.proposed_unit_price < values['minimum_allowed_price'])
+        except (ValidationError, UserError):
+            pass  # The authoritative validation report already explains unsupported scope.
         super(PublishWizard, self).write({'validation_report': report, 'conflict_count': len(conflicts),
-            'margin_violation_count': sum(l.validation_status == 'margin' for l in c.line_ids)})
+            'margin_violation_count': margin_count})
         return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
 
     def action_publish(self):
