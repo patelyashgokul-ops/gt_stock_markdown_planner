@@ -71,12 +71,15 @@ class ScanWizard(models.TransientModel):
     def create(self, vals_list):
         if any(set(vals) - INPUTS for vals in vals_list):
             raise AccessError(_('Scan outputs cannot be supplied by clients.'))
-        records = super().create(vals_list)
+        clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
+        records = super(ScanWizard, clean).create(vals_list)
         records._validate_inputs()
         return records
 
     def _lock(self):
         self._authorize()
+        if not self.ids:
+            return
         self.env.cr.execute(SQL('SELECT id FROM gt_markdown_scan_wizard WHERE id IN %s ORDER BY id FOR UPDATE', tuple(self.ids)))
         self.invalidate_recordset()
 
@@ -93,12 +96,17 @@ class ScanWizard(models.TransientModel):
         return result
 
     def unlink(self):
-        self._authorize()
+        # Native transient autovacuum deletes expired rows as superuser; no read bypass.
+        if not self.env.su:
+            self._authorize()
         return super().unlink()
 
     @api.depends('line_ids.result_status', 'line_ids.selected', 'line_ids.proposed_discount_pct')
     def _compute_summary(self):
         for w in self:
+            if not w.id:
+                w.summary = 'Configure filters and run a scan.'
+                continue
             w._authorize()
             lines = w.line_ids
             eligible = lines.filtered(lambda l: l.result_status == 'eligible')
@@ -118,7 +126,7 @@ class ScanWizard(models.TransientModel):
         self.ensure_one()
         self._validate_inputs()
         # Fix selected company as primary and sole allowed company for every stock/cost/price read.
-        w = self.with_context(allowed_company_ids=self.company_id.ids).with_company(self.company_id)
+        w = self.with_context({}, allowed_company_ids=self.company_id.ids).with_company(self.company_id)
         locations = w.env['stock.location'].search([
             ('id', 'child_of', w.warehouse_id.view_location_id.id), ('usage', '=', 'internal'),
             ('company_id', 'in', [False, w.company_id.id]),
@@ -127,6 +135,7 @@ class ScanWizard(models.TransientModel):
                   ('location_id', 'in', locations.ids), ('product_id.active', '=', True),
                   ('product_id.is_storable', '=', True), ('product_id.sale_ok', '=', True),
                   ('product_id.company_id', 'in', [False, w.company_id.id]),
+                  '|', ('product_id.categ_id', '=', False),
                   ('product_id.categ_id.company_id', 'in', [False, w.company_id.id])]
         if w.product_ids:
             domain.append(('product_id', 'in', w.product_ids.ids))
@@ -290,11 +299,11 @@ class ScanLine(models.TransientModel):
     for _field in ('available_qty', 'total_warehouse_available_qty', 'eligible_aging_qty', 'unknown_age_qty'):
         locals()[_field] = fields.Float(readonly=True, digits='Product Unit')
     oldest_estimated_age_days = fields.Integer(readonly=True)
-    weighted_average_age_days = fields.Float(readonly=True, digits=(16, 2))
+    weighted_average_age_days = fields.Float(readonly=True)
     for _field in ('suggested_discount_pct', 'minimum_margin_pct', 'maximum_allowed_discount_pct',
                    'original_gross_margin_pct', 'proposed_gross_margin_pct', 'estimated_margin_reduction'):
         locals()[_field] = fields.Float(readonly=True, digits=(16, 4))
-    proposed_discount_pct = fields.Float(digits=(16, 4))
+    proposed_discount_pct = fields.Float()
     for _field in MONEY:
         locals()[_field] = fields.Monetary(readonly=True)
     for _bucket in BUCKETS:
@@ -352,6 +361,7 @@ class ScanLine(models.TransientModel):
         return True
 
     def unlink(self):
-        self._authorize()
+        if not self.env.su:
+            self._authorize()
         return super().unlink()
 

@@ -8,7 +8,7 @@
   <button name="action_clear_selection" type="object" string="Clear Selection" invisible="scan_status != 'done'"/>
   <field name="scan_status" widget="statusbar"/>
  </header><sheet>
-  <div class="alert alert-info">Quant-based estimated stock age. Mixed receipts, adjustments, returns, internal transfers and quant merging can change quant dates. This is not exact FIFO receipt-layer aging.</div>
+  <div class="alert alert-info" role="status">Quant-based estimated stock age. Mixed receipts, adjustments, returns, internal transfers and quant merging can change quant dates. This is not exact FIFO receipt-layer aging.</div>
   <group><group><field name="company_id"/><field name="warehouse_id"/><field name="pricelist_id"/><field name="currency_id" readonly="1"/></group>
   <group><field name="minimum_age_days"/><field name="minimum_available_qty"/><field name="include_child_categories"/><field name="scan_timestamp"/></group></group>
   <group><field name="category_ids" widget="many2many_tags"/><field name="product_ids" widget="many2many_tags"/></group>
@@ -31,7 +31,7 @@
  </list></field></record>
 <record id="scan_line_form" model="ir.ui.view"><field name="name">markdown.scan.line.form</field><field name="model">gt.markdown.scan.line</field><field name="arch" type="xml">
  <form create="0" delete="0"><sheet>
-  <div class="alert alert-info">Quant-based estimated stock age. Estimated current product cost. All revenue and gross profit figures assume eligible stock sells at the proposed price.</div>
+  <div class="alert alert-info" role="status">Quant-based estimated stock age. Estimated current product cost. All revenue and gross profit figures assume eligible stock sells at the proposed price.</div>
   <group><group><field name="product_id"/><field name="product_tmpl_id"/><field name="category_id"/><field name="company_id"/><field name="warehouse_id"/><field name="currency_id"/><field name="uom_id"/></group>
   <group><field name="result_status"/><field name="selected"/><field name="exception_message"/><field name="calculation_timestamp"/><field name="wizard_id"/></group></group>
   <notebook><page string="Aging and Policy"><group><group>
@@ -58,3 +58,4 @@
 <menuitem id="menu_operations" name="Operations" parent="menu_markdown" sequence="10" groups="group_markdown_planner"/>
 <menuitem id="menu_scan" name="Scan Aging Stock" parent="menu_operations" action="action_scan" groups="group_markdown_planner"/>
 </odoo>
+

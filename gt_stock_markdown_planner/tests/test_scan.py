@@ -3,7 +3,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
-from odoo import Command
+from odoo import Command, fields
 from odoo.tests import tagged
 from odoo.exceptions import AccessError, ValidationError, UserError
 from .common import MarkdownCase
@@ -21,9 +21,7 @@ class TestScan(MarkdownCase):
         cls.planner = cls.env['res.users'].create({
             'name': 'Scan planner', 'login': 'scan_planner', 'company_id': cls.company.id,
             'company_ids': [Command.set((cls.company | cls.other).ids)],
-            'group_ids': [Command.set([cls.env.ref('gt_stock_markdown_planner.group_markdown_planner').id,
-                                      cls.env.ref('stock.group_stock_user').id,
-                                      cls.env.ref('sales_team.group_sale_salesman').id])]})
+            'group_ids': [Command.set([cls.env.ref('gt_stock_markdown_planner.group_markdown_planner').id])]})
         cls.warehouse = cls.env['stock.warehouse'].search([('company_id', '=', cls.company.id)], limit=1)
         cls.warehouse2 = cls.env['stock.warehouse'].create({'name': 'Other scan WH', 'code': 'S02', 'company_id': cls.other.id})
         cls.pricelist = cls.env['product.pricelist'].create({'name': 'Scan Catalog', 'company_id': cls.company.id, 'currency_id': cls.company.currency_id.id})
@@ -49,7 +47,7 @@ class TestScan(MarkdownCase):
         # Special reservations/dates intentionally reproduce corrupted imported historical records.
         values = {'product_id': (product or self.product).id,
                   'location_id': (location or self.warehouse.lot_stock_id).id,
-                  'quantity': qty, 'in_date': datetime.now() - timedelta(days=days)}
+                  'quantity': qty, 'in_date': fields.Datetime.now() - timedelta(days=days)}
         values.update(vals)
         return self.env['stock.quant'].create(values)
 
@@ -213,7 +211,7 @@ class TestScan(MarkdownCase):
     def test_pricing_restrictions(self):
         """P2-T35..37: no foreign currency, included taxes or existing pricing rules."""
         self.quant()
-        foreign = self.env['res.currency'].search([('id', '!=', self.company.currency_id.id)], limit=1)
+        foreign = self.env['res.currency'].with_context(active_test=False).search([('id', '!=', self.company.currency_id.id)], limit=1)
         self.pricelist.currency_id = foreign
         with self.assertRaises(ValidationError), self.cr.savepoint():
             self.wizard()
@@ -330,7 +328,7 @@ class TestScan(MarkdownCase):
             line.create({'wizard_id': w.id})
         for discount in (-1, 100, float('nan')):
             with self.assertRaises(ValidationError):
-                line.proposed_discount_pct = discount
+                line.write({'proposed_discount_pct': discount})
         line.proposed_discount_pct = 99
         with self.assertRaises(ValidationError):
             line.write({'selected': True})
@@ -358,7 +356,7 @@ class TestScan(MarkdownCase):
         locations = self.env['stock.location'].create([{'name': 'Bench %d' % i, 'usage': 'internal',
             'location_id': self.warehouse.lot_stock_id.id, 'company_id': self.company.id} for i in range(5)])
         self.env['stock.quant'].create([{'product_id': p.id, 'location_id': loc.id, 'quantity': 10,
-            'in_date': datetime.now() - timedelta(days=100)} for p in products for loc in locations])
+            'in_date': fields.Datetime.now() - timedelta(days=100)} for p in products for loc in locations])
         self.env.flush_all()
         w = self.wizard(product_ids=[Command.set(products.ids)])
         started = time.perf_counter()
