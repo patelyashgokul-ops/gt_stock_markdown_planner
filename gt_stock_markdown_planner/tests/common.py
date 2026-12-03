@@ -15,3 +15,18 @@ class MarkdownCase(TransactionCase):
         values.update(vals)
         return self.Policy.create(values)
 
+
+    AGE_BOUNDARIES = ((0, 0), (30, 0), (31, 31), (60, 31), (61, 61), (999, 61))
+
+    def rule_values(self, age=0, discount=0, margin=25):
+        return {'minimum_age_days': age, 'suggested_discount_pct': discount,
+                'minimum_margin_pct': margin}
+
+    def make_user(self, role):
+        return self.env['res.users'].create({
+            'name': role, 'login': 'markdown_' + role,
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref(
+                'gt_stock_markdown_planner.group_markdown_' + role).id])],
+        })

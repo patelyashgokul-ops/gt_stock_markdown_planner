@@ -11,7 +11,7 @@ from .common import MarkdownCase
 class TestPolicy(MarkdownCase):
     def test_valid_and_boundaries(self):
         p = self.policy(line_ids=[Command.create({'minimum_age_days': a}) for a in (0,31,61)])
-        for age, expected in [(0,0),(30,0),(31,31),(60,31),(61,61),(999,61)]:
+        for age, expected in self.AGE_BOUNDARIES:
             self.assertEqual(p._resolve_rule(age).minimum_age_days, expected)
         p.active = False
         self.assertFalse(p._resolve_rule(31))
@@ -33,6 +33,9 @@ class TestPolicy(MarkdownCase):
         for lines in ([], [Command.create({'minimum_age_days': 31})]):
             with self.assertRaises(ValidationError), self.cr.savepoint():
                 self.policy(line_ids=lines)
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.Policy.with_context(skip_validation=True, markdown_policy_nested=True).create(
+                {'name':'RPC bypass attempt','active':True})
         p = self.policy(active=False, line_ids=[])
         with self.assertRaises(ValidationError), self.cr.savepoint():
             p.active = True
@@ -51,13 +54,14 @@ class TestPolicy(MarkdownCase):
     def test_security(self):
         p = self.policy()
         for role in ('viewer', 'planner', 'approver', 'admin'):
-            user = self.env['res.users'].create({'name': role, 'login': 'markdown_'+role,
-                'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
-                'group_ids': [Command.set([self.env.ref('gt_stock_markdown_planner.group_markdown_'+role).id])]})
+            user = self.make_user(role)
             scoped = p.with_user(user)
             self.assertEqual(scoped.name, p.name)
             if role == 'admin':
                 scoped.write({'description': 'Allowed'})
+                self.Policy.with_user(user).create({'name':'Admin draft','active':False})
+                with self.assertRaises(AccessError), self.cr.savepoint():
+                    self.Policy.with_user(user).create({'name':'Forbidden company','company_id':self.other.id})
             else:
                 with self.assertRaises(AccessError), self.cr.savepoint():
                     scoped.write({'name': 'Denied'})
