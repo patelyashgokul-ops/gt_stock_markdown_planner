@@ -162,7 +162,7 @@ class Campaign(models.Model):
     def _scope(self):
         self.check_access('read')
         for c in self:
-            if c.company_id not in self.env.companies or c.company_id not in self.env.user.company_ids:
+            if c.company_id not in self.env.companies or (not self.env.su and c.company_id not in self.env.user.company_ids):
                 raise AccessError(_('Campaign company is not authorized.'))
 
     def _role(self, role):

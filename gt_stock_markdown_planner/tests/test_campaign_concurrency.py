@@ -82,7 +82,7 @@ class TestCampaignConcurrency(TransactionCase):
         # supported HttpCase test technique; DB cursors remain genuinely separate.
         with patch.object(Registry, '_lock', DummyRLock()), ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(worker, calls))
-        path = Path(__file__).resolve().parents[1] / '.test/phase3-concurrency.json'
+        path = Path(__file__).resolve().parents[1] / ('.test/' + getattr(self, 'evidence_file', 'phase3-concurrency.json'))
         evidence = json.loads(path.read_text()) if path.exists() else {}
         evidence[self._testMethodName] = results
         path.write_text(json.dumps(evidence, indent=2, default=str))
