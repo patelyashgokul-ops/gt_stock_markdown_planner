@@ -32,6 +32,7 @@ class TestReporting(TestCampaign):
         viewer = self.service(self.viewer).with_context(allowed_company_ids=self.company.ids)
         self.assertIsNone(viewer.get_dashboard(self.filters())['inventory'])
         self.assertEqual(viewer.get_dashboard(self.filters())['campaign_count'], 0)
+        self.assertEqual(viewer.get_dashboard(self.filters(state=''))['campaign_count'],0)
         with self.assertRaises(AccessError): viewer.refresh_inventory(self.filters())
         outsider = self.env['res.users'].create(dict(name='Unrelated', login='p5_unrelated',
             group_ids=[Command.set(self.env.ref('base.group_user').ids)]))
