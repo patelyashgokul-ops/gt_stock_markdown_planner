@@ -73,6 +73,11 @@ class TestPublication(TestCampaign):
                 r.with_context(gt_markdown_authorized=True).write(vals)
         with self.assertRaises(AccessError): r.unlink()
         with self.assertRaises(AccessError): r.copy()
+        ordinary=self.env['res.users'].create({'name':'P4 ordinary product manager','login':'p4_native_manager',
+            'company_id':self.company.id,'company_ids':[Command.set(self.company.ids)],
+            'group_ids':[Command.set([self.env.ref('base.group_user').id,self.env.ref('product.group_product_manager').id])]})
+        self.assertFalse(ordinary.has_group('gt_stock_markdown_planner.group_markdown_viewer'))
+        with self.assertRaises(AccessError): r.with_user(ordinary).read(['gt_markdown_reference'])
         with self.assertRaises(AccessError): self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'gt_markdown_managed':True})
         for model in ('gt.markdown.publication','gt.markdown.publication.line','gt.markdown.publication.exception'):
             with self.assertRaises(AccessError): self.env[model].sudo().create({})
@@ -305,13 +310,16 @@ class TestPublication(TestCampaign):
         self.product.with_company(self.other).standard_price=45
         self.policy(company_id=self.other.id,line_ids=[Command.create(self.rule_values(discount=20,margin=25))])
         self.approver.company_ids=[Command.link(self.other.id)]
+        b_reviewer=self.env['res.users'].create({'name':'P4 company B independent manager','login':'p4_company_b_manager',
+            'company_id':self.other.id,'company_ids':[Command.set(self.other.ids)],
+            'group_ids':[Command.set([self.env.ref('gt_stock_markdown_planner.group_markdown_approver').id])]})
         w,lines=self.scan(company_id=self.other.id,warehouse_id=self.warehouse2.id,pricelist_id=self.pricelist2.id)
         w.action_select_eligible()
         b=self.env['gt.markdown.campaign'].with_user(self.planner).with_context(allowed_company_ids=self.other.ids).browse(w.action_create_campaign()['res_id'])
         b.write(self.dates())
         self.assertEqual(b.line_ids.estimated_unit_cost,45)
         b.action_submit()
-        b=b.with_user(self.approver)
+        b=b.with_user(b_reviewer)
         b.action_approve()
         b.action_publish()
         self.assertEqual(b.publication_ids.publication_line_ids.approved_unit_cost,45)
