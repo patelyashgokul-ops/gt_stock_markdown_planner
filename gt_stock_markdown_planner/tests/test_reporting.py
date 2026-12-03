@@ -19,8 +19,9 @@ class TestReporting(TestCampaign):
     # Inherited workflow tests also exercise stored reporting-field recomputation.
 
     def service(self, user=None):
-        return self.env['gt.markdown.dashboard'].with_user(user or self.planner).with_context(
-            allowed_company_ids=(self.company | self.other).ids)
+        user = user or self.planner
+        return self.env['gt.markdown.dashboard'].with_user(user).with_context(
+            allowed_company_ids=((self.company | self.other) & user.company_ids).ids)
 
     def filters(self, **values):
         return dict(company_id=self.company.id, warehouse_id=self.warehouse.id,
