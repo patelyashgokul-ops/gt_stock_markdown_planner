@@ -799,6 +799,22 @@ class ReasonWizard(models.TransientModel):
     operation = fields.Selection([(s, s.replace('_', ' ').title()) for s in ('reject', 'withdraw_submission', 'reset_to_draft', 'withdraw_approval', 'cancel')], required=True)
     reason = fields.Text(required=True)
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any(set(v) - {'campaign_id', 'operation', 'reason'} for v in vals_list):
+            raise AccessError(_('Reason wizard identity and company are server-controlled.'))
+        with self.env.cr.savepoint():
+            clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
+            records = super(ReasonWizard, clean).create(vals_list)
+            records.campaign_id._scope()
+            return records
+
+    def write(self, vals):
+        if set(vals) - {'reason'}:
+            raise AccessError(_('Reason wizard campaign and operation cannot change.'))
+        self.campaign_id._scope()
+        return super().write(vals)
+
     def action_confirm(self):
         self.ensure_one()
         self.check_access('read')

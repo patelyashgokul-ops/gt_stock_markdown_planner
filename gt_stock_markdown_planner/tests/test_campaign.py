@@ -536,6 +536,21 @@ class TestCampaign(MarkdownCase):
                 self.assertTrue(self.env[model].with_user(user).get_view(self.env.ref('gt_stock_markdown_planner.' + xmlid).id, kind)['arch'])
         self.assertTrue(self.env.ref('gt_stock_markdown_planner.menu_pending'))
 
+    def test_reason_wizard_security_and_actions(self):
+        self.quant()
+        c = self.submitted()
+        model = self.env['gt.markdown.reason.wizard'].with_user(self.approver)
+        w = model.create({'campaign_id': c.id, 'operation': 'reject', 'reason': 'Review dates and objective'})
+        with self.assertRaises(AccessError):
+            w.with_user(self.planner).action_confirm()
+        with self.assertRaises(AccessError):
+            w.write({'operation': 'cancel'})
+        with self.assertRaises(AccessError):
+            model.create({'campaign_id': c.id, 'operation': 'reject', 'reason': 'Spoof company', 'company_id': self.other.id})
+        w.action_confirm()
+        self.assertEqual(c.state, 'rejected')
+        self.assertEqual(c.rejection_reason, 'Review dates and objective')
+
     def test_distinct_variants_and_current_change_report(self):
         """P3-T09 and age evidence: separate variants allowed; report never rewrites approval."""
         attribute = self.env['product.attribute'].create({'name': 'P3 Size'})

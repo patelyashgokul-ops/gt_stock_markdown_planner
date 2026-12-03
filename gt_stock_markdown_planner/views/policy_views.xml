@@ -4,6 +4,6 @@
 <record id="policy_search" model="ir.ui.view"><field name="name">markdown.policy.search</field><field name="model">gt.markdown.policy</field><field name="arch" type="xml"><search><field name="name"/><field name="company_id"/><field name="category_id"/><filter name="active" string="Active" domain="[('active','=',True)]"/><filter name="archived" string="Archived" domain="[('active','=',False)]"/><filter name="company" string="Company" context="{'group_by':'company_id'}"/><filter name="category" string="Category" context="{'group_by':'category_id'}"/></search></field></record>
 <record id="action_policies" model="ir.actions.act_window"><field name="name">Markdown Policies</field><field name="res_model">gt.markdown.policy</field><field name="view_mode">list,form</field><field name="context">{'active_test': False}</field><field name="help" type="html"><p>Create a company policy and add an age-zero rule before activating it. An empty category provides the company fallback.</p></field></record>
 <menuitem id="menu_markdown" name="Stock Markdown Planner" groups="gt_stock_markdown_planner.group_markdown_viewer"/>
-<menuitem id="menu_configuration" name="Configuration" parent="menu_markdown"/>
-<menuitem id="menu_policies" name="Markdown Policies" parent="menu_configuration" action="action_policies"/>
+<menuitem id="menu_configuration" name="Configuration" parent="menu_markdown" groups="gt_stock_markdown_planner.group_markdown_admin"/>
+<menuitem id="menu_policies" name="Markdown Policies" parent="menu_configuration" action="action_policies" groups="gt_stock_markdown_planner.group_markdown_admin"/>
 </odoo>
