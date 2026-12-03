@@ -50,6 +50,7 @@ class TestPublication(TestCampaign):
         self.assertEqual(c.pricelist_id._get_product_price(self.product,1,date=c.date_start),100)
         c.action_cancel_published('Repeated cancellation request')
         self.assertEqual(len(c.audit_ids.filtered(lambda a: a.event_type == 'published_offer_cancelled')),1)
+        with self.assertRaises((ValidationError,UserError)): c.action_publish()
         self.assertEqual(self.product.list_price,100)
         self.assertEqual(self.product.standard_price,60)
         self.assertEqual(q.quantity,80)
@@ -76,6 +77,9 @@ class TestPublication(TestCampaign):
         for model in ('gt.markdown.publication','gt.markdown.publication.line','gt.markdown.publication.exception'):
             with self.assertRaises(AccessError): self.env[model].sudo().create({})
         with self.assertRaises(AccessError): p.write({'published_at':fields.Datetime.now()})
+        with self.assertRaises(AccessError): p.publication_line_ids.write({'approved_fixed_price':1})
+        with self.assertRaises((AccessError,UserError)): p.copy()
+        with self.assertRaises((AccessError,UserError)): p.unlink()
         with self.assertRaises(AccessError): c.write({'state':'active'})
         with self.assertRaises(AccessError): c.with_user(self.planner).action_cancel_published('Unauthorized cancellation')
 
@@ -176,6 +180,21 @@ class TestPublication(TestCampaign):
         self.assertEqual(len(calls),20)
         self.assertEqual(c.state,'approved')
         self.assertEqual(counts,{m:self.env[m].search_count([]) for m in counts})
+        self.assertFalse(c.audit_ids.filtered(lambda a:a.event_type=='publication_completed'))
+
+    def test_p4_start_elapsed_during_final_notification_rolls_back(self):
+        self.quant()
+        c=self.approved().with_user(self.approver)
+        clock=[fields.Datetime.now()]
+        original=type(c)._activity
+        def activity(record,user,summary):
+            result=original(record,user,summary)
+            clock[0]=record.date_start
+            return result
+        with patch('odoo.fields.Datetime.now',side_effect=lambda:clock[0]),patch.object(type(c),'_activity',activity):
+            with self.assertRaises(ValidationError): c.action_publish()
+        self.assertEqual(c.state,'approved')
+        self.assertFalse(c.publication_ids)
         self.assertFalse(c.audit_ids.filtered(lambda a:a.event_type=='publication_completed'))
 
     def test_p4_sales_quotation_dates_and_existing_prices(self):

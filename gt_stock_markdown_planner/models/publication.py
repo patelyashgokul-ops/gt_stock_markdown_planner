@@ -3,6 +3,7 @@ import logging
 from psycopg2.errors import SerializationFailure, DeadlockDetected
 from datetime import timedelta
 from odoo import api, fields, models, _
+from odoo.fields import Domain
 from odoo.exceptions import AccessError, ValidationError, UserError
 from .campaign import Immutable
 from .calculation import finite, financial
@@ -98,7 +99,12 @@ class Publication(models.Model):
         pl = self.pricelist_id
         if not pl.active or pl.company_id != self.company_id or pl.currency_id != self.company_id.currency_id or self.company_id.account_price_include == 'tax_included':
             found['configuration'] = 'Unsupported Pricing Configuration'
-        items = self.env['product.pricelist.item'].sudo().search([('pricelist_id', '=', pl.id)])
+        items = self.env['product.pricelist.item'].sudo().search(Domain.AND([
+            pl._get_applicable_rules_domain(self.publication_line_ids.product_id),
+            ['|', ('date_start', '=', False), ('date_start', '<=', self.approved_date_end),
+             '|', ('date_end', '=', False), ('date_end', '>=', self.approved_date_start)]]))
+        policy_cache = {}
+        campaign_lines = {line.product_id.id: line for line in c.line_ids}
         for line in self.publication_line_ids:
             issues = self._rule_errors(line)
             p = line.product_id.with_company(self.company_id)
@@ -116,8 +122,10 @@ class Publication(models.Model):
             if issues:
                 found['rule:%s' % line.id] = '; '.join(issues)
             cost = p.standard_price
-            policy = self.env['gt.markdown.policy']._resolve_policy(self.company_id, p.categ_id)
-            planned_age = c.line_ids.filtered(lambda l: l.product_id == p).weighted_average_age_days
+            if p.categ_id.id not in policy_cache:
+                policy_cache[p.categ_id.id] = self.env['gt.markdown.policy']._resolve_policy(self.company_id, p.categ_id)
+            policy = policy_cache[p.categ_id.id]
+            planned_age = campaign_lines[p.id].weighted_average_age_days
             elapsed_age = max(0, (now - c.scan_timestamp).total_seconds() / 86400) if c.scan_timestamp else 0
             rule = policy._resolve_rule(planned_age + elapsed_age) if policy else False
             floor = max(line.approved_minimum_margin, rule.minimum_margin_pct if rule else 0)
@@ -210,7 +218,12 @@ class CampaignPublication(models.Model):
             raise UserError(_('A published campaign cannot be withdrawn or republished.'))
 
     def _native_conflicts(self):
-        rules = self.env['product.pricelist.item'].search([('pricelist_id', '=', self.pricelist_id.id)])
+        if not self.date_start or not self.date_end:
+            raise ValidationError(_('Invalid dates: both approved offer datetimes are required.'))
+        rules = self.env['product.pricelist.item'].search(Domain.AND([
+            self.pricelist_id._get_applicable_rules_domain(self.line_ids.product_id),
+            ['|', ('date_start', '=', False), ('date_start', '<=', self.date_end),
+             '|', ('date_end', '=', False), ('date_end', '>=', self.date_start)]]))
         conflicts = []
         for line in self.line_ids:
             for r in rules:
@@ -279,6 +292,7 @@ class CampaignPublication(models.Model):
             self._audit('scheduled_offer_recorded', previous='approved')
             self._close_activities()
             self._activity(self.approved_by_id, 'Published scheduled markdown: ' + p.publication_reference)
+            self._dates()  # Include notification latency in the final future-start check.
         return True
 
     def action_check_publication_integrity(self):
