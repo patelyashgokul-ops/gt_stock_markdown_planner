@@ -1,9 +1,11 @@
 import json
 import logging
+import platform
 import time
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
-from odoo import Command, fields
+from odoo import Command, fields, models
 from odoo.tests import tagged
 from odoo.exceptions import AccessError, ValidationError, UserError
 from .common import MarkdownCase
@@ -139,6 +141,8 @@ class TestScan(MarkdownCase):
         other = self.product.copy({'name': 'Other variant', 'categ_id': self.root.id})
         self.quant(25, product=other)
         service = self.env['product.product'].create({'name': 'Service', 'type': 'service'})
+        not_saleable = self.product.copy({'name': 'Internal use', 'sale_ok': False})
+        self.quant(500, product=not_saleable)
         w, lines = self.scan(product_ids=[Command.clear()])
         self.assertEqual(set(lines.product_id.ids), {self.product.id, other.id})
         self.assertEqual(len(lines), 2)
@@ -220,20 +224,25 @@ class TestScan(MarkdownCase):
         self.assertEqual(self.scan()[1].result_status, 'pricing')
         rule.unlink()
         tax = self.env['account.tax'].create({'name': 'Included', 'amount': 10, 'company_id': self.company.id,
+            'country_id': self.env.ref('base.us').id,
             'price_include_override': 'tax_included', 'tax_group_id': self.env['account.tax.group'].create({
-                'name': 'Scan tax group', 'company_id': self.company.id}).id})
+                'name': 'Scan tax group', 'company_id': self.company.id, 'country_id': self.env.ref('base.us').id}).id})
         self.product.taxes_id = tax
         self.assertEqual(self.scan()[1].result_status, 'pricing')
 
     def test_variant_extra(self):
         attribute = self.env['product.attribute'].create({'name': 'Scan Size'})
         value = self.env['product.attribute.value'].create({'name': 'Large', 'attribute_id': attribute.id})
+        small = self.env['product.attribute.value'].create({'name': 'Small', 'attribute_id': attribute.id})
         template = self.env['product.template'].create({'name': 'Extra', 'is_storable': True, 'list_price': 100, 'standard_price': 60,
-            'taxes_id': [Command.clear()], 'attribute_line_ids': [Command.create({'attribute_id': attribute.id, 'value_ids': [Command.set(value.ids)]})]})
-        template.attribute_line_ids.product_template_value_ids.price_extra = 15
-        product = template.product_variant_id
-        self.quant(product=product)
-        self.assertEqual(self.scan(product_ids=[Command.set(product.ids)])[1].original_unit_price, 115)
+            'taxes_id': [Command.clear()], 'attribute_line_ids': [Command.create({'attribute_id': attribute.id, 'value_ids': [Command.set((value | small).ids)]})]})
+        template.attribute_line_ids.product_template_value_ids.filtered(lambda v: v.product_attribute_value_id == value).price_extra = 15
+        for product in template.product_variant_ids:
+            product.standard_price = 60
+            self.quant(product=product)
+        w, lines = self.scan(product_ids=[Command.set(template.product_variant_ids.ids)])
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(sorted(lines.mapped('original_unit_price')), [100, 115])
 
     def test_multicompany_and_rpc(self):
         """P2-T05,T34,T71,T72,T76: stock, policy, costs and restricted context."""
@@ -307,6 +316,13 @@ class TestScan(MarkdownCase):
             with self.assertRaises(RuntimeError):
                 w.action_scan()
         self.assertEqual(w.line_ids.ids, old_ids)
+        def fail_after_unlink(*args, **kwargs):
+            self.assertFalse(self.env['gt.markdown.scan.line'].browse(old_ids).exists())
+            raise RuntimeError('Controlled result insertion failure')
+        with patch.object(models.Model, 'create', side_effect=fail_after_unlink):
+            with self.assertRaises(RuntimeError):
+                w.action_scan()
+        self.assertEqual(w.line_ids.ids, old_ids)
 
     def test_precision_unknown_and_default_context(self):
         """Extra regressions: native cost precision, unrounded weighted ages, no default/context bypass."""
@@ -346,8 +362,11 @@ class TestScan(MarkdownCase):
         self.assertAlmostEqual(line.weighted_average_age_days, 180.999)
         self.assertEqual(line.suggested_discount_pct, 20)
         self.assertEqual(line.policy_threshold_days, 0)
+        with self.assertRaises(UserError), self.cr.savepoint():
+            self.env['stock.location'].create({'name': 'Invalid shared child', 'usage': 'internal',
+                'company_id': False, 'location_id': self.warehouse.lot_stock_id.id})
         shared = self.env['stock.location'].create({'name': 'Shared internal', 'usage': 'internal',
-            'company_id': False, 'location_id': self.warehouse.lot_stock_id.id})
+            'company_id': False})
         self.quant(500, location=shared)
         # Native quant company is related to location: shared-location quants have no company.
         # The scanner conservatively omits these unassigned quants rather than attributing ownership.
@@ -407,11 +426,25 @@ class TestScan(MarkdownCase):
             'in_date': fields.Datetime.now() - timedelta(days=100)} for p in products for loc in locations])
         self.env.flush_all()
         w = self.wizard(product_ids=[Command.set(products.ids)])
-        started = time.perf_counter()
-        w.action_scan()
-        duration = time.perf_counter() - started
+        original_build = type(w)._build_results
+        timings = {}
+        def timed_build(record, timestamp):
+            started = time.perf_counter()
+            values = original_build(record, timestamp)
+            timings['read_aggregate_price_calculate_seconds'] = round(time.perf_counter() - started, 4)
+            return values
+        queries = self.cr.sql_log_count
+        with patch.object(type(w), '_build_results', timed_build):
+            started = time.perf_counter()
+            w.action_scan()
+            duration = time.perf_counter() - started
         self.assertEqual(len(w.line_ids), 1000)
         self.assertEqual(len(w.line_ids.filtered(lambda l: l.result_status == 'eligible')), 1000)
-        _logger.info('P2 BENCHMARK %s', json.dumps({'products': 1000, 'quants': 5000,
+        evidence = {'products': 1000, 'quants': 5000,
             'duration_seconds': round(duration, 4), 'result_count': len(w.line_ids),
-            'environment': 'Windows; Python 3.14; PostgreSQL 18; Odoo 20 Community; TransactionCase warm ORM'}))
+            'queries': self.cr.sql_log_count - queries,
+            'environment': 'Windows; Python 3.14; PostgreSQL 18; Odoo 20 Community; TransactionCase warm ORM',
+            'platform': platform.platform(), 'processor': platform.processor(), **timings}
+        evidence['remaining_orm_insert_and_workflow_seconds'] = round(duration - timings['read_aggregate_price_calculate_seconds'], 4)
+        (Path(__file__).resolve().parents[1] / '.test/phase2-benchmark.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
+        _logger.info('P2 BENCHMARK %s', json.dumps(evidence))

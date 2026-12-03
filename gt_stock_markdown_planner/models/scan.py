@@ -127,7 +127,7 @@ class ScanWizard(models.TransientModel):
         self._validate_inputs()
         # Fix selected company as primary and sole allowed company for every stock/cost/price read.
         w = self.with_context({}, allowed_company_ids=self.company_id.ids).with_company(self.company_id)
-        locations = w.env['stock.location'].search([
+        locations = w.env['stock.location'].with_context(active_test=False).search([
             ('id', 'child_of', w.warehouse_id.view_location_id.id), ('usage', '=', 'internal'),
             ('company_id', 'in', [False, w.company_id.id]),
             ('warehouse_id', '=', w.warehouse_id.id)])
