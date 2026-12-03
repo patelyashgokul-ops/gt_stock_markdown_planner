@@ -65,7 +65,7 @@ class Publication(models.Model):
         if not r:
             return ['Missing Generated Rule']
         p = self
-        expected = dict(pricelist_id=p.pricelist_id.id, product_id=line.product_id.id,
+        expected = dict(pricelist_id=p.pricelist_id.id, company_id=p.company_id.id, currency_id=p.currency_id.id, product_id=line.product_id.id,
             product_tmpl_id=line.product_id.product_tmpl_id.id, applied_on='0_product_variant', compute_price='fixed',
             fixed_price=line.approved_fixed_price, min_quantity=0, date_start=p.approved_date_start,
             date_end=p.approved_date_end, uom_id=False, gt_markdown_managed=True,

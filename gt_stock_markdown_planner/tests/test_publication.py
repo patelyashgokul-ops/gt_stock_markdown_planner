@@ -500,20 +500,36 @@ class TestPublication(TestCampaign):
         """P4-T120: measured warm ORM publication, native verification and cancellation."""
         products=self.env['product.product'].create([dict(name='P4 benchmark %s'%i,is_storable=True,list_price=100,standard_price=60,taxes_id=[Command.clear()]) for i in range(100)])
         for product in products: self.quant(product=product)
-        self.env['product.pricelist.item'].create([dict(pricelist_id=self.pricelist.id,product_id=p.id,
-            applied_on='0_product_variant',compute_price='fixed',fixed_price=90,
-            date_start=fields.Datetime.now()-timedelta(days=10),date_end=fields.Datetime.now()-timedelta(days=1)) for p in products])
-        c=self.campaign(product_ids=[Command.set(products.ids)])
-        c.action_submit()
-        c=c.with_user(self.approver)
-        c.action_approve()
-        times={'products':100,'historical_native_rules':100,'companies_in_fixture':2}
-        for name,operation in [('preflight',c._publication_preflight),('publication',c.action_publish),
-                               ('native_verification',lambda:c.publication_ids._verify_native()),
-                               ('integrity',c.action_check_publication_integrity),
-                               ('cancellation',lambda:c.action_cancel_published('Benchmark controlled offer cancellation'))]:
-            start=time.perf_counter();operation();times[name+'_seconds']=time.perf_counter()-start
-            if name=='publication':
-                self.assertEqual(len(c.publication_ids.publication_line_ids),100)
-                self.assertEqual(len(c.publication_ids.publication_line_ids.generated_pricelist_item_id),100)
+        history=self.campaign(product_ids=[Command.set(products.ids)])
+        history.action_submit()
+        history=history.with_user(self.approver)
+        history.action_approve()
+        history.action_publish()
+        self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'product_id':self.product.id,
+            'applied_on':'0_product_variant','compute_price':'fixed','fixed_price':95})
+        with patch('odoo.fields.Datetime.now',return_value=history.date_end+timedelta(seconds=1)):
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+            self.assertEqual(history.state,'expired')
+            self.assertEqual(len(history.publication_ids.publication_line_ids.generated_pricelist_item_id),100)
+            companions=self.env['product.product'].create([dict(name='P4 other scheduled %s'%i,is_storable=True,list_price=100,standard_price=60,taxes_id=[Command.clear()]) for i in range(2)])
+            for product in companions: self.quant(product=product)
+            other_offer=self.campaign(product_ids=[Command.set(companions.ids)])
+            other_offer.action_submit()
+            other_offer=other_offer.with_user(self.approver)
+            other_offer.action_approve()
+            other_offer.action_publish()
+            c=self.campaign(product_ids=[Command.set(products.ids)])
+            c.action_submit()
+            c=c.with_user(self.approver)
+            c.action_approve()
+            times={'products':100,'historical_managed_rules':100,'unrelated_native_rules':1,'other_scheduled_offers':1,'companies_in_fixture':2}
+            for name,operation in [('preflight',c._publication_preflight),('publication',c.action_publish),
+                                   ('native_verification',lambda:c.publication_ids._verify_native()),
+                                   ('integrity',c.action_check_publication_integrity),
+                                   ('cancellation',lambda:c.action_cancel_published('Benchmark controlled offer cancellation'))]:
+                start=time.perf_counter();operation();times[name+'_seconds']=time.perf_counter()-start
+                if name=='publication':
+                    self.assertEqual(len(c.publication_ids.publication_line_ids),100)
+                    self.assertEqual(len(c.publication_ids.publication_line_ids.generated_pricelist_item_id),100)
+            self.assertTrue(other_offer.publication_ids.publication_line_ids.generated_pricelist_item_id)
         (Path(__file__).resolve().parents[1]/'.test/phase4-benchmark.json').write_text(json.dumps(times,indent=2))
