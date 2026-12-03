@@ -47,7 +47,7 @@ class TestReporting(TestCampaign):
     def test_p5_inventory_refresh_buckets_partial_and_no_mutation(self):
         """P5-T04,06,09..16,18,20..24,33,91,92."""
         q = self.quant(qty=30, days=100, reserved_quantity=10)
-        self.quant(qty=80, days=200)
+        self.quant(qty=80, days=210)
         broken = self.env['product.product'].create(dict(name='Invalid cost item', is_storable=True,
             standard_price=0, list_price=100, taxes_id=[Command.clear()]))
         self.quant(product=broken, qty=10)

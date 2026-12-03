@@ -13,7 +13,7 @@
         'gt_stock_markdown_planner/static/src/js/markdown_dashboard.js',
         'gt_stock_markdown_planner/static/src/xml/markdown_dashboard.xml',
         'gt_stock_markdown_planner/static/src/scss/markdown_dashboard.scss',
-    ]},
+    ], 'web.assets_unit_tests': ['gt_stock_markdown_planner/static/tests/markdown_dashboard.test.js']},
     'demo': ['demo/policies.xml'],
     'application': True, 'installable': True,
     'price': 129.00, 'currency': 'USD',

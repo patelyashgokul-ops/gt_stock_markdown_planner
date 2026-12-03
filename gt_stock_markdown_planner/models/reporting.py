@@ -7,6 +7,7 @@ import logging
 from datetime import timedelta
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
+from odoo.tools import SQL
 from .campaign import PREFIX, STATES, SUMMARY
 from .calculation import BUCKETS, STATUSES, finite
 from .scan import BASIS
@@ -290,6 +291,10 @@ class Dashboard(models.AbstractModel):
         # ACL/record rules are retained, including stock.quant and product cost access.
         for model in ('stock.quant', 'product.product', 'gt.markdown.inventory.snapshot', 'gt.markdown.inventory.line'):
             scoped.env[model].check_access('read')
+        # Reuse the existing transaction gate. Concurrent refreshes serialize and
+        # Odoo retries stale REPEATABLE READ requests instead of losing evidence.
+        scoped.env.cr.execute(SQL('INSERT INTO gt_markdown_company_gate (company_id, counter) VALUES (%s, 1) '
+            'ON CONFLICT (company_id) DO UPDATE SET counter = gt_markdown_company_gate.counter + 1', filters['company_id']))
         snapshots = scoped.env['gt.markdown.inventory.snapshot']
         snapshot = snapshots.search(scoped._snapshot_domain(filters), limit=1)
         scope_key = '/'.join(str(filters.get(k) or 0) for k in
