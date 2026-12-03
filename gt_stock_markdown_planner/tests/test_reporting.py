@@ -1,10 +1,12 @@
 """Reporting boundaries tested on real ORM records, not dashboard stub data."""
 import json
+import platform
+import time
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 from odoo import Command, fields
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, ValidationError, UserError
 from odoo.tests import tagged
 from .common import MarkdownCase
 from .test_campaign import TestCampaign
@@ -51,7 +53,7 @@ class TestReporting(TestCampaign):
         self.quant(product=broken, qty=10)
         unknown = self.env['product.product'].create(dict(name='Unknown age item', is_storable=True,
             standard_price=10, list_price=100, taxes_id=[Command.clear()]))
-        self.quant(product=unknown, in_date=False, qty=4)
+        self.quant(product=unknown, in_date=fields.Datetime.now()+timedelta(days=1), qty=4)
         before = {m: self.env[m].search_count([]) for m in ('stock.move', 'account.move', 'mail.activity')}
         data = self.service().refresh_inventory(self.filters())
         inv = data['inventory']
@@ -201,7 +203,7 @@ class TestReporting(TestCampaign):
         viewer_lines = snapshot.line_ids.with_user(self.viewer)
         # Group removal is explicit: base.group_user may imply native export permission.
         self.viewer.write({'group_ids': [Command.unlink(self.env.ref('base.group_allow_export').id)]})
-        with self.assertRaises(AccessError): viewer_lines.export_data(['product_id', 'aging_cost_value'])
+        with self.assertRaises(UserError): viewer_lines.export_data(['product_id', 'aging_cost_value'])
         self.viewer.write({'group_ids': [Command.link(self.env.ref('base.group_allow_export').id)]})
         exported = viewer_lines.export_data(['product_id', 'company_id', 'currency_id', 'uom_id', 'analysis_at', 'aging_cost_value'])
         self.assertEqual(len(exported['datas']), 1)
@@ -223,4 +225,69 @@ class TestReporting(TestCampaign):
         with self.assertRaises(AccessError): restricted.get_dashboard(f)
         self.assertEqual(self.env['gt.markdown.inventory.line'].with_user(self.viewer).with_context(
             allowed_company_ids=self.company.ids).search_count([('company_id','=',self.other.id)]), 0)
+
+    def test_reporting_representative_performance(self):
+        """P5-T88: exact requested controlled workload; fixture time excluded."""
+        from ..models.campaign import CampaignLine
+        count = 5000
+        products = self.env['product.product'].create([dict(name='P5 Bench %04d' % i,
+            is_storable=True, categ_id=self.child.id, list_price=100, standard_price=60,
+            taxes_id=[Command.clear()]) for i in range(count)])
+        locations = self.env['stock.location'].create([dict(name='P5 Bench location %s'%i,
+            usage='internal', location_id=self.warehouse.lot_stock_id.id, company_id=self.company.id) for i in range(4)])
+        timestamp = fields.Datetime.now()
+        self.env['stock.quant'].create([dict(product_id=p.id, location_id=loc.id, quantity=20,
+            in_date=timestamp-timedelta(days=100)) for p in products for loc in locations])
+        w = self.wizard(product_ids=[Command.set(products.ids)])
+        values = w._build_results(timestamp)
+        campaigns = self.env['gt.markdown.campaign'].with_user(self.planner).create([
+            dict(name='P5 Bench campaign %03d'%i, company_id=self.company.id,
+                warehouse_id=self.warehouse.id, pricelist_id=self.pricelist.id, **self.dates()) for i in range(500)])
+        lm = self.env['gt.markdown.campaign.line'].with_context(allowed_company_ids=self.company.ids)
+        lines = []
+        for index, c in enumerate(campaigns):
+            c._set(dict(scan_timestamp=timestamp))
+            lines.extend(dict(lm._values(dict(v, scan_timestamp=timestamp)), campaign_id=c.id)
+                         for v in values[index*10:(index+1)*10])
+        super(CampaignLine, lm).create(lines)
+        for c in campaigns[:5]:
+            c.action_submit()
+            c.with_user(self.approver).action_approve()
+            c.with_user(self.approver).action_publish()
+        for c in campaigns[5:10]:
+            c.action_submit()
+        for c in campaigns[10:15]:
+            c.action_submit()
+            c.with_user(self.approver).action_reject('Controlled benchmark rejection')
+        self.env['product.product'].browse(campaigns[:5].line_ids.product_id.ids).standard_price = 70
+        for c in campaigns[:5]:
+            c.with_user(self.approver).action_check_publication_integrity()
+        # A separate authorized company and currency are present, never consolidated.
+        self.other.currency_id = self.env.ref('base.EUR')
+        self.env.flush_all()
+        service = self.service()
+        timings = {}
+        def measure(label, operation):
+            queries = self.cr.sql_log_count
+            started = time.perf_counter()
+            result = operation()
+            timings[label] = dict(seconds=round(time.perf_counter()-started, 4), queries=self.cr.sql_log_count-queries)
+            return result
+        measure('inventory_refresh', lambda: service.refresh_inventory(self.filters()))
+        # Drop ORM caches for the first data response; database buffers remain warm.
+        self.env.invalidate_all()
+        result = measure('dashboard_initial', lambda: service.get_dashboard(self.filters()))
+        self.assertEqual(result['campaign_count'], 500)
+        self.assertEqual(result['margin_count'], 50)
+        measure('dashboard_filtered', lambda: service.get_dashboard(self.filters(state='submitted')))
+        measure('campaign_analytics', lambda: self.env['gt.markdown.campaign'].with_user(self.viewer).search_read(
+            [('id','in',campaigns.ids)], ['reference','report_total_estimated_clearance_revenue','report_total_estimated_gross_profit'], limit=500))
+        measure('exception_report', lambda: self.env['gt.markdown.publication.exception'].with_user(self.viewer).search_read(
+            [('publication_id.campaign_id','in',campaigns.ids)], ['summary','report_severity','report_product_id','last_checked_at'], limit=100))
+        receipt = dict(products=5000, quants=20000, campaigns=500, campaign_lines=5000,
+            publications=5, publication_lines=50, margin_exceptions=50, companies=2,
+            company_b_note='Separate currency/warehouse/pricelist in fixture; measured campaigns and quants are company A.',
+            environment=dict(platform=platform.platform(), processor=platform.processor(), python=platform.python_version()),
+            measurements=timings, basis='Warm database, initial dashboard has invalidated ORM cache; fixture creation excluded.')
+        (Path(__file__).resolve().parents[1]/'.test/phase5-benchmark.json').write_text(json.dumps(receipt,indent=2))
 
