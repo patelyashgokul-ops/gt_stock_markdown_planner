@@ -1,0 +1,60 @@
+<odoo>
+<record id="scan_form" model="ir.ui.view">
+ <field name="name">markdown.scan.form</field><field name="model">gt.markdown.scan.wizard</field>
+ <field name="arch" type="xml"><form string="Scan Aging Stock"><header>
+  <button name="action_scan" type="object" string="Scan / Rescan" class="btn-primary" confirm="Rescanning replaces all temporary results and resets manual discounts and selections."/>
+  <button name="action_results" type="object" string="Review Results" invisible="scan_status != 'done'"/>
+  <button name="action_select_eligible" type="object" string="Select All Eligible" invisible="scan_status != 'done'"/>
+  <button name="action_clear_selection" type="object" string="Clear Selection" invisible="scan_status != 'done'"/>
+  <field name="scan_status" widget="statusbar"/>
+ </header><sheet>
+  <div class="alert alert-info">Quant-based estimated stock age. Mixed receipts, adjustments, returns, internal transfers and quant merging can change quant dates. This is not exact FIFO receipt-layer aging.</div>
+  <group><group><field name="company_id"/><field name="warehouse_id"/><field name="pricelist_id"/><field name="currency_id" readonly="1"/></group>
+  <group><field name="minimum_age_days"/><field name="minimum_available_qty"/><field name="include_child_categories"/><field name="scan_timestamp"/></group></group>
+  <group><field name="category_ids" widget="many2many_tags"/><field name="product_ids" widget="many2many_tags"/></group>
+  <group><field name="summary" nolabel="1"/><field name="calculation_basis" nolabel="1"/></group>
+  <field name="line_ids"><list create="0" delete="0" decoration-success="result_status == 'eligible'" decoration-danger="result_status in ('margin', 'inventory')">
+   <field name="selected"/><field name="product_id"/><field name="eligible_aging_qty"/><field name="uom_id"/>
+   <field name="weighted_average_age_days" string="Estimated Age (Days)"/><field name="proposed_discount_pct"/>
+   <field name="proposed_unit_price"/><field name="currency_id" column_invisible="True"/><field name="result_status"/>
+  </list></field>
+ </sheet></form></field>
+</record>
+<record id="scan_line_list" model="ir.ui.view"><field name="name">markdown.scan.line.list</field><field name="model">gt.markdown.scan.line</field><field name="arch" type="xml">
+ <list editable="bottom" create="0" delete="0" open_form_view="1" decoration-success="result_status == 'eligible'" decoration-danger="result_status in ('margin', 'inventory')" decoration-warning="result_status == 'unknown_age'">
+  <field name="selected"/><field name="product_id"/><field name="category_id" optional="hide"/><field name="eligible_aging_qty"/><field name="uom_id"/>
+  <field name="weighted_average_age_days" string="Estimated Age (Days)"/><field name="original_unit_price"/><field name="estimated_unit_cost"/>
+  <field name="suggested_discount_pct"/><field name="proposed_discount_pct"/><field name="proposed_unit_price"/>
+  <field name="minimum_margin_pct"/><field name="proposed_gross_margin_pct"/><field name="estimated_clearance_revenue"/>
+  <field name="estimated_gross_profit"/><field name="result_status"/><field name="exception_message" optional="hide"/>
+  <field name="currency_id" column_invisible="True"/>
+ </list></field></record>
+<record id="scan_line_form" model="ir.ui.view"><field name="name">markdown.scan.line.form</field><field name="model">gt.markdown.scan.line</field><field name="arch" type="xml">
+ <form create="0" delete="0"><sheet>
+  <div class="alert alert-info">Quant-based estimated stock age. Estimated current product cost. All revenue and gross profit figures assume eligible stock sells at the proposed price.</div>
+  <group><group><field name="product_id"/><field name="product_tmpl_id"/><field name="category_id"/><field name="company_id"/><field name="warehouse_id"/><field name="currency_id"/><field name="uom_id"/></group>
+  <group><field name="result_status"/><field name="selected"/><field name="exception_message"/><field name="calculation_timestamp"/><field name="wizard_id"/></group></group>
+  <notebook><page string="Aging and Policy"><group><group>
+   <field name="total_warehouse_available_qty"/><field name="eligible_aging_qty"/><field name="unknown_age_qty"/><field name="oldest_estimated_age_days"/><field name="weighted_average_age_days"/>
+   <field name="policy_id"/><field name="policy_line_id"/><field name="policy_threshold_days"/>
+  </group><group><field name="bucket_0_30_qty" string="0–30 days"/><field name="bucket_31_60_qty" string="31–60 days"/><field name="bucket_61_90_qty" string="61–90 days"/><field name="bucket_91_180_qty" string="91–180 days"/><field name="bucket_181_365_qty" string="181–365 days"/><field name="bucket_366_plus_qty" string="366+ days"/><field name="bucket_unknown_qty" string="Unknown age"/></group></group></page>
+  <page string="Financial Simulation"><group><group><field name="original_unit_price"/><field name="estimated_unit_cost" string="Estimated Current Product Cost"/><field name="suggested_discount_pct"/><field name="proposed_discount_pct"/><field name="proposed_unit_price"/><field name="minimum_allowed_price"/><field name="maximum_allowed_discount_pct"/></group>
+  <group><field name="minimum_margin_pct"/><field name="original_gross_margin_pct"/><field name="proposed_gross_margin_pct"/><field name="estimated_margin_reduction" string="Margin Reduction (Percentage Points)"/>
+   <field name="inventory_cost_value"/><field name="original_stock_retail_value"/><field name="estimated_clearance_revenue"/><field name="estimated_gross_profit"/><field name="estimated_markdown_value"/>
+  </group></group></page></notebook>
+ </sheet></form></field></record>
+<record id="scan_line_search" model="ir.ui.view"><field name="name">markdown.scan.line.search</field><field name="model">gt.markdown.scan.line</field><field name="arch" type="xml"><search>
+ <field name="product_id"/><field name="category_id"/>
+ <filter name="eligible" string="Eligible" domain="[('result_status','=','eligible')]"/>
+ <filter name="margin" string="Margin Violation" domain="[('exception_code','like','margin')]"/>
+ <filter name="policy" string="Missing Policy" domain="[('exception_code','like','missing_policy')]"/>
+ <filter name="cost" string="Invalid Cost" domain="[('exception_code','like','cost')]"/>
+ <filter name="age" string="Unknown Age" domain="[('exception_code','like','unknown_age')]"/>
+ <filter name="no_markdown" string="No Markdown Required" domain="[('result_status','=','no_markdown')]"/>
+ <filter name="selected" string="Selected Proposals" domain="[('selected','=',True)]"/>
+ <filter name="category" string="Product Category" context="{'group_by':'category_id'}"/>
+ </search></field></record>
+<record id="action_scan" model="ir.actions.act_window"><field name="name">Scan Aging Stock</field><field name="res_model">gt.markdown.scan.wizard</field><field name="view_mode">form</field></record>
+<menuitem id="menu_operations" name="Operations" parent="menu_markdown" sequence="10" groups="group_markdown_planner"/>
+<menuitem id="menu_scan" name="Scan Aging Stock" parent="menu_operations" action="action_scan" groups="group_markdown_planner"/>
+</odoo>
