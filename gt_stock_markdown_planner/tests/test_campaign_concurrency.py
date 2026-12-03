@@ -14,7 +14,7 @@ from odoo.orm.registry import Registry
 from odoo.exceptions import UserError, ValidationError
 
 
-def committed_fixture(registry, submitted=False, second=False):
+def committed_fixture(registry, submitted=False, second=False, empty=False):
     """Dedicated companies intentionally retained as evidence in the disposable test DB."""
     with registry.cursor() as cr:
         env = api.Environment(cr, SUPERUSER_ID, {'install_demo': True, 'no_reset_password': True})
@@ -38,7 +38,7 @@ def committed_fixture(registry, submitted=False, second=False):
         scoped['stock.quant'].create({'product_id': product.id, 'location_id': warehouse.lot_stock_id.id,
             'quantity': 80, 'in_date': fields.Datetime.now() - timedelta(days=100)})
         ids, scan_ids = [], []
-        for _ in range(2 if second else 1):
+        for _ in range(0 if empty else (2 if second else 1)):
             scan = scoped['gt.markdown.scan.wizard'].with_user(users[0]).create({'company_id': cid,
                 'warehouse_id': warehouse.id, 'pricelist_id': pricelist.id, 'product_ids': [Command.set(product.ids)]})
             scan.action_scan()
@@ -50,11 +50,34 @@ def committed_fixture(registry, submitted=False, second=False):
                 c.action_submit()
             ids.append(c.id)
         cr.commit()  # Test harness only. Business models never commit.
-        return dict(company=cid, campaigns=ids, scans=scan_ids, planner=users[0].id, reviewers=[u.id for u in users[1:]])
+        return dict(company=cid, campaigns=ids, scans=scan_ids, planner=users[0].id, reviewers=[u.id for u in users[1:]],
+                    warehouse=warehouse.id, pricelist=pricelist.id, product=product.id)
 
 
 @tagged('post_install', '-at_install')
 class TestCampaignConcurrency(TransactionCase):
+    def test_p5_first_inventory_refresh_and_currency_change_serialize(self):
+        """First analysis and company-currency reconfiguration cannot cross in flight."""
+        self.evidence_file='phase5-currency-concurrency.json'
+        f=committed_fixture(self.registry,empty=True)
+        with self.registry.cursor() as cr:
+            env=api.Environment(cr,SUPERUSER_ID,{'allowed_company_ids':[f['company']]})
+            original=env['res.company'].browse(f['company']).currency_id.id
+            alternative=env.ref('base.EUR').id if original!=env.ref('base.EUR').id else env.ref('base.USD').id
+        filters=dict(company_id=f['company'],warehouse_id=f['warehouse'],pricelist_id=f['pricelist'],minimum_age_days=30)
+        results=self.race(f,[(SUPERUSER_ID,'res.company',f['company'],'write',[{'currency_id':alternative}]),
+            (f['planner'],'gt.markdown.dashboard',0,'refresh_inventory',[filters])])
+        self.assertEqual(sorted(r['result'] for r in results),['blocked','success'])
+        with self.registry.cursor() as cr:
+            env=api.Environment(cr,SUPERUSER_ID,{'allowed_company_ids':[f['company']]})
+            snapshots=env['gt.markdown.inventory.snapshot'].search([('company_id','=',f['company'])])
+            company=env['res.company'].browse(f['company'])
+            if snapshots:
+                self.assertEqual(company.currency_id.id,original)
+                self.assertEqual(sum(snapshots.line_ids.mapped('aging_cost_value')),4800)
+            else:
+                self.assertEqual(company.currency_id.id,alternative)
+
     def race(self, fixture, calls):
         self.assertTrue(self.env.cr.dbname.startswith('gt_markdown_p01_'), 'Concurrency fixtures require a dedicated test database.')
         barrier = threading.Barrier(2)
@@ -67,7 +90,10 @@ class TestCampaignConcurrency(TransactionCase):
                         cr.execute('SET LOCAL lock_timeout = %s', ('15s',))
                         env = api.Environment(cr, uid, {'allowed_company_ids': [fixture['company']]})
                         record = env[model].browse(rid)
-                        record.read(['id'])  # Establish both repeatable-read snapshots before lock acquisition.
+                        if model == 'gt.markdown.dashboard':
+                            env['res.company'].browse(fixture['company']).read(['currency_id'])
+                        else:
+                            record.read(['id'])  # Establish both repeatable-read snapshots before lock acquisition.
                         if attempt == 0:
                             barrier.wait(timeout=20)
                         result = getattr(record, action)(*args)

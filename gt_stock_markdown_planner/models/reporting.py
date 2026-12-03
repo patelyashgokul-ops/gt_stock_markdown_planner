@@ -237,6 +237,11 @@ class ReportingCompanyCurrency(models.Model):
             changed = self.filtered(lambda c: c.currency_id.id != values['currency_id'])
             if changed:
                 changed.check_access('write')
+                self.env.cr.execute("SELECT to_regclass('gt_markdown_company_gate')")
+                if self.env.cr.fetchone()[0]:
+                    for company in changed.sorted('id'):
+                        self.env.cr.execute(SQL('INSERT INTO gt_markdown_company_gate (company_id, counter) VALUES (%s, 1) '
+                            'ON CONFLICT (company_id) DO UPDATE SET counter = gt_markdown_company_gate.counter + 1', company.id))
                 # Only existence in our own cache table is inspected, after native
                 # company write authorization. No costs or counts are disclosed.
                 # The table may not exist yet during a fresh registry setup.
