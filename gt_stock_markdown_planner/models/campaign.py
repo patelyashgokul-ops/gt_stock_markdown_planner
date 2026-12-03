@@ -93,6 +93,9 @@ class Campaign(models.Model):
         locals()[_f] = fields.Float(compute='_compute_summary', digits=False)
     del _f
     can_review = fields.Boolean(compute='_compute_can_review', search='_search_can_review')
+    can_plan = fields.Boolean(compute='_compute_permissions')
+    is_approver = fields.Boolean(compute='_compute_permissions')
+    can_assign_planner = fields.Boolean(compute='_compute_permissions')
     _reference_unique = models.Constraint('UNIQUE(company_id, reference)', 'Campaign reference must be unique per company.')
     _origin_unique = models.Constraint('UNIQUE(origin_token)', 'This scan selection already has a campaign.')
 
@@ -113,6 +116,15 @@ class Campaign(models.Model):
     def _compute_can_review(self):
         for c in self:
             c.can_review = c.state == 'submitted' and c._independent(self.env.user)
+
+    @api.depends_context('uid')
+    @api.depends('planner_id')
+    def _compute_permissions(self):
+        user = self.env.user
+        for c in self:
+            c.can_assign_planner = user.has_group(PREFIX + 'group_markdown_admin')
+            c.is_approver = user.has_group(PREFIX + 'group_markdown_approver')
+            c.can_plan = user.has_group(PREFIX + 'group_markdown_planner') and (c.planner_id == user or c.can_assign_planner)
 
     @api.model
     def _search_can_review(self, operator, value):
@@ -593,6 +605,7 @@ class CampaignLine(models.Model):
     _check_company_auto = True
     campaign_id = fields.Many2one('gt.markdown.campaign', required=True, ondelete='restrict', check_company=True)
     campaign_state = fields.Selection(related='campaign_id.state')
+    can_plan = fields.Boolean(related='campaign_id.can_plan')
     company_id = fields.Many2one('res.company', required=True, readonly=True, index=True)
     currency_id = fields.Many2one('res.currency', required=True, readonly=True)
     warehouse_id = fields.Many2one('stock.warehouse', required=True, readonly=True, check_company=True)
