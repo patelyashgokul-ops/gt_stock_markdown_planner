@@ -406,6 +406,33 @@ class TestPublication(TestCampaign):
         self.assertEqual(data['company_id'],self.company.id)
         with self.assertRaises(AccessError): campaigns.with_user(self.viewer)._reporting_data()
 
+    def test_p4_cron_technical_failure_isolated_and_deduplicated(self):
+        self.quant()
+        c=self.published()
+        other=self.env['product.product'].create({'name':'P4 healthy cron product','is_storable':True,'list_price':100,'standard_price':60,'taxes_id':[Command.clear()]})
+        self.quant(product=other)
+        b=self.campaign(product_ids=[Command.set(other.ids)])
+        b.action_submit()
+        b=b.with_user(self.approver)
+        b.action_approve()
+        b.action_publish()
+        pub=c.publication_ids
+        original=type(pub)._monitor
+        def monitor(record):
+            if record.id==pub.id:
+                raise RuntimeError('Injected record-specific technical failure')
+            return original(record)
+        with patch.object(type(pub),'_monitor',monitor), self.assertLogs('odoo.addons.gt_stock_markdown_planner.models.publication',level='ERROR'):
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+        self.assertEqual(pub.integrity_status,'attention')
+        self.assertEqual(len(pub.exception_ids.filtered(lambda e:e.exception_key=='technical')),1)
+        self.assertEqual(b.publication_ids.integrity_status,'healthy')
+        self.assertTrue(b.publication_ids.last_integrity_check_at)
+        c.action_check_publication_integrity()
+        self.assertEqual(pub.integrity_status,'healthy')
+        self.assertTrue(pub.exception_ids.resolved_at)
+
     def test_p4_missed_active_interval_and_repeat_cron(self):
         """P4-T56,57: observed Scheduled -> Expired creates no invented Active event."""
         self.quant()
