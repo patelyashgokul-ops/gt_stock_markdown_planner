@@ -51,6 +51,7 @@ class Campaign(models.Model):
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
     pricelist_id = fields.Many2one('product.pricelist', required=True, check_company=True)
     planner_id = fields.Many2one('res.users', required=True, default=lambda s: s.env.user)
+    responsible_user_id = fields.Many2one(related='planner_id', string='Responsible Planner', readonly=True)
     creator_id = fields.Many2one('res.users', required=True, readonly=True, ondelete='restrict')
     campaign_objective = fields.Char()
     description = fields.Html()

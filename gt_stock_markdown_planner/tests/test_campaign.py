@@ -75,6 +75,7 @@ class TestCampaign(MarkdownCase):
         self.assertEqual(c.state, 'draft')
         self.assertTrue(c.reference.startswith('MD/%s/' % fields.Date.today().year))
         self.assertEqual(c.creator_id, self.planner)
+        self.assertEqual(c.responsible_user_id, self.planner)
         self.assertEqual(c.line_ids.eligible_aging_qty, 80)
         self.assertEqual(c.line_ids.estimated_unit_cost, 60)
         with self.assertRaises(AccessError):
@@ -555,6 +556,10 @@ class TestCampaign(MarkdownCase):
                 ('gt.markdown.reason.wizard', 'reason_form', 'form')]:
                 self.assertTrue(self.env[model].with_user(user).get_view(self.env.ref('gt_stock_markdown_planner.' + xmlid).id, kind)['arch'])
         self.assertTrue(self.env.ref('gt_stock_markdown_planner.menu_pending'))
+        draft = self.env['gt.markdown.campaign'].with_user(self.planner).new({'planner_id': self.planner.id})
+        self.assertTrue(draft.can_plan)
+        self.assertFalse(draft.can_assign_planner)
+        self.assertFalse(draft.is_approver)
 
     def test_reason_wizard_security_and_actions(self):
         self.quant()
