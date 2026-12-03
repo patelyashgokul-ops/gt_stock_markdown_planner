@@ -176,6 +176,32 @@ class TestPublication(TestCampaign):
         orders[1]._recompute_prices()
         self.assertEqual(orders[1].order_line.price_unit,100)
 
+    def test_p4_confirmed_order_and_invoice_are_unchanged(self):
+        """P4-T110..115: actual confirmed order and invoice keep historical prices."""
+        self.quant()
+        partner=self.env['res.partner'].create({'name':'P4 historical transaction customer'})
+        order=self.env['sale.order'].create({'partner_id':partner.id,'company_id':self.company.id,'pricelist_id':self.pricelist.id,
+            'order_line':[Command.create({'product_id':self.product.id,'product_uom_qty':1})]})
+        order.action_confirm()
+        income=self.env['account.account'].create({'name':'P4 revenue','code':'P4REV','account_type':'income','company_ids':[Command.set(self.company.ids)]})
+        receivable=self.env['account.account'].create({'name':'P4 receivable','code':'P4REC','account_type':'asset_receivable','reconcile':True,'company_ids':[Command.set(self.company.ids)]})
+        partner.property_account_receivable_id=receivable
+        journal=self.env['account.journal'].create({'name':'P4 sales','code':'P4S','type':'sale','company_id':self.company.id,'default_account_id':income.id})
+        invoice=self.env['account.move'].create({'move_type':'out_invoice','partner_id':partner.id,'journal_id':journal.id,
+            'invoice_date':fields.Date.today(),'invoice_line_ids':[Command.create({'product_id':self.product.id,'quantity':1,'price_unit':100,'account_id':income.id,'tax_ids':[Command.clear()]})]})
+        invoice.action_post()
+        counts={m:self.env[m].search_count([]) for m in ('stock.move','account.move','account.move.line')}
+        quants=self.env['stock.quant'].search([('product_id','=',self.product.id)])
+        stock=[(q.id,q.quantity,q.reserved_quantity) for q in quants]
+        c=self.published()
+        self.assertEqual(order.order_line.price_unit,100)
+        self.assertEqual(invoice.invoice_line_ids.price_unit,100)
+        c.action_cancel_published('Historical transaction preservation check')
+        self.assertEqual(order.order_line.price_unit,100)
+        self.assertEqual(invoice.invoice_line_ids.price_unit,100)
+        self.assertEqual(counts,{m:self.env[m].search_count([]) for m in counts})
+        self.assertEqual(stock,[(q.id,q.quantity,q.reserved_quantity) for q in quants])
+
     def test_p4_company_access_after_publication(self):
         """P4-T99..104: publication evidence and all business actions are scoped."""
         self.quant()
@@ -267,14 +293,16 @@ class TestPublication(TestCampaign):
         """P4-T45,46,63..65: same pricelist unrelated products and offers remain usable."""
         self.quant()
         a=self.published()
-        second=self.product.copy({'name':'P4 second offer product'})
+        second=self.env['product.product'].create({'name':'P4 second offer product','is_storable':True,'categ_id':self.child.id,
+            'list_price':100,'standard_price':60,'taxes_id':[Command.clear()]})
         self.quant(product=second)
         b=self.campaign(product_ids=[Command.set(second.ids)])
         b.action_submit()
         b=b.with_user(self.approver)
         b.action_approve()
         b.action_publish()
-        third=self.product.copy({'name':'P4 unrelated native product'})
+        third=self.env['product.product'].create({'name':'P4 unrelated native product','is_storable':True,'categ_id':self.child.id,
+            'list_price':100,'standard_price':60,'taxes_id':[Command.clear()]})
         r=self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'applied_on':'0_product_variant',
             'product_id':third.id,'compute_price':'fixed','fixed_price':90})
         r.fixed_price=85

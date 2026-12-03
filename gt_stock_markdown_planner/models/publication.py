@@ -47,9 +47,17 @@ class Publication(models.Model):
     cancellation_reason = fields.Text()
     active_observed_at = fields.Datetime()
     expired_observed_at = fields.Datetime()
+    generated_rule_count = fields.Integer(compute='_compute_counts')
+    current_margin_exception_count = fields.Integer(compute='_compute_counts')
     _revision_unique = models.Constraint('UNIQUE(approved_revision_id)', 'This approved revision has already been published.')
     _campaign_unique = models.Constraint('UNIQUE(campaign_id)', 'This campaign has already been published.')
     _reference_unique = models.Constraint('UNIQUE(publication_reference)', 'Publication reference must be unique.')
+
+    @api.depends('publication_line_ids', 'exception_ids.exception_key', 'exception_ids.resolved_at')
+    def _compute_counts(self):
+        for p in self:
+            p.generated_rule_count = len(p.publication_line_ids)
+            p.current_margin_exception_count = len(p.exception_ids.filtered(lambda e: not e.resolved_at and e.exception_key.startswith('margin:')))
 
     def _rule_errors(self, line):
         r = line.generated_pricelist_item_id.sudo().exists()
@@ -350,8 +358,23 @@ class CampaignPublication(models.Model):
             except Exception as exc:
                 _logger.exception('Markdown reconciliation failed for publication %s', p.id)
                 with self.env.cr.savepoint():
+                    c = p.campaign_id.with_company(p.company_id)
+                    c._lock()
+                    lock_pricelists(self.env, c.pricelist_id.ids)
+                    now = fields.Datetime.now()
+                    summary = 'Technical integrity check failed; authorized technical review required.'
+                    exception = p.exception_ids.filtered(lambda e: e.exception_key == 'technical' and not e.resolved_at)
+                    if exception:
+                        evidence_write(exception, {'last_checked_at': now})
+                    else:
+                        evidence_create(self.env, 'gt.markdown.publication.exception', dict(publication_id=p.id,
+                            company_id=p.company_id.id, exception_key='technical', summary=summary,
+                            first_detected_at=now, last_checked_at=now))
+                        c._audit('integrity_check_failed', reason=summary)
+                        c._close_activities()
+                        c._activity(c.approved_by_id, 'Technical publication integrity review: ' + p.publication_reference)
                     evidence_write(p, {'integrity_status': 'attention', 'last_integrity_check_at': fields.Datetime.now(),
-                        'last_exception_summary': 'Technical integrity check failed; authorized technical review required.'})
+                        'last_exception_summary': summary})
             if self.env.context.get('cron_id') and not self.env['ir.cron']._commit_progress(1):
                 break
 
@@ -367,6 +390,12 @@ class CampaignPublication(models.Model):
         self.ensure_one()
         self._scope()
         return {'type': 'ir.actions.act_window', 'res_model': 'gt.markdown.publication', 'view_mode': 'list,form', 'domain': [('campaign_id', '=', self.id)]}
+
+    def action_open_approval_revision(self):
+        self.ensure_one()
+        self._scope()
+        self.approval_snapshot_id.check_access('read')
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.markdown.campaign.revision', 'view_mode': 'form', 'res_id': self.approval_snapshot_id.id}
 
     def action_open_generated_rules(self):
         self.ensure_one()

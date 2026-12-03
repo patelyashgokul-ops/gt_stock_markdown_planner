@@ -91,6 +91,13 @@ class Pricelist(models.Model):
     _inherit = 'product.pricelist'
     gt_markdown_lock_version = fields.Integer(default=0, readonly=True, copy=False)
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any('gt_markdown_lock_version' in v for v in vals_list) or self.env.context.get('default_gt_markdown_lock_version'):
+            raise AccessError(_('Internal transaction counter.'))
+        return super(Pricelist, self.with_context({k: v for k, v in self.env.context.items()
+            if k != 'default_gt_markdown_lock_version'})).create(vals_list)
+
     def _protect_markdown_configuration(self):
         if self.env['gt.markdown.publication'].sudo().search_count([
                 ('pricelist_id', 'in', self.ids), ('publication_status', 'in', ['scheduled', 'active'])]):
