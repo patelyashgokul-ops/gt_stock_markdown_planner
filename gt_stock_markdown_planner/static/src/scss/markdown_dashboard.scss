@@ -1,0 +1,40 @@
+.o_gt_markdown_dashboard {
+    --gt-accent: #3164db;
+    padding: clamp(16px, 2vw, 36px);
+    background: var(--o-view-background-color, var(--body-bg, #f7f8fb));
+    color: var(--body-color, #22344c);
+    .gt_heading { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; margin-bottom: 24px; }
+    .gt_eyebrow { color: var(--gt-accent); font-weight: 700; letter-spacing: .09em; font-size: 11px; }
+    h1 { font-weight: 700; margin: 6px 0; font-size: clamp(24px, 2vw, 34px); }
+    h2 { font-weight: 650; margin: 28px 0 12px; font-size: 21px; }
+    h3 { font-size: 17px; font-weight: 650; }
+    p { opacity: .85; }
+    .gt_panel, .gt_card { background: var(--o-control-panel-background-color, var(--body-bg, #fff)); border: 1px solid var(--border-color, #dfe5ee); border-radius: 12px; padding: 20px; min-width: 0; }
+    .gt_panel { margin-bottom: 18px; }
+    .gt_filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 16px; }
+    .gt_filters label { font-size: 12px; font-weight: 600; display: grid; gap: 6px; min-width: 0; }
+    .gt_filter_note { grid-column: 1 / -1; margin: 0; font-size: 12px; }
+    .gt_kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .gt_card { text-align: start; color: inherit; display: flex; flex-direction: column; gap: 12px; border-top: 3px solid var(--border-color, #dfe5ee); }
+    button.gt_card:hover { border-color: var(--gt-accent); }
+    .gt_card span { font-size: 13px; opacity: .85; }
+    .gt_card strong { font-size: clamp(19px, 1.6vw, 27px); overflow-wrap: anywhere; }
+    .gt_accent { border-top-color: var(--gt-accent); }
+    .gt_warning { border-top-color: #d68a28; }
+    .gt_charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .gt_bar_row { display: grid; grid-template-columns: 110px minmax(20px, 1fr) minmax(70px, auto); align-items: center; gap: 12px; padding: 8px 0; font-size: 12px; }
+    .gt_bar_row strong { text-align: end; overflow-wrap: anywhere; }
+    .gt_bar_button { width: 100%; border: 0; background: transparent; color: inherit; text-align: start; }
+    .gt_bar_button:hover { background: rgba(49, 100, 219, .08); }
+    .gt_bar_track { height: 10px; border-radius: 6px; background: rgba(49, 100, 219, .09); overflow: hidden; }
+    .gt_bar { height: 100%; border-radius: 6px; background: var(--gt-accent); }
+    .gt_badge { display: inline-block; font-size: 11px; background: rgba(49, 100, 219, .1); color: var(--gt-accent); border-radius: 6px; padding: 6px 9px; vertical-align: middle; }
+    .gt_metadata, .gt_empty { font-size: 13px; padding: 10px 0; }
+    .gt_queue { display: grid; gap: 5px; padding: 12px 0; border-bottom: 1px solid var(--border-color, #dfe5ee); overflow-wrap: anywhere; }
+    .gt_table_wrap { overflow-x: auto; }
+    .gt_table_wrap table { min-width: 500px; }
+    .gt_stale { opacity: .65; }
+    .gt_loading { padding: 16px; }
+    @media (max-width: 1024px) { .gt_charts { grid-template-columns: 1fr; } }
+    @media (max-width: 480px) { .gt_kpis, .gt_filters { grid-template-columns: 1fr; } .gt_bar_row { grid-template-columns: 85px minmax(15px, 1fr) 90px; gap: 6px; } .gt_panel { padding: 14px; } }
+}
