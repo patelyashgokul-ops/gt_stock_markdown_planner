@@ -213,6 +213,10 @@ class Campaign(models.Model):
     def create(self, vals_list):
         if not self.env.user.has_group(PREFIX + 'group_markdown_planner'):
             raise AccessError(_('Only Markdown Planners can create campaigns.'))
+        vals_list = [dict(v) for v in vals_list]
+        for v in vals_list:
+            if v.get('line_ids') == []:
+                v.pop('line_ids')  # Native new forms may serialize an empty relation.
         if any(set(v) - (EDITABLE | SCOPE) for v in vals_list):
             raise AccessError(_('Workflow metadata, product lines and calculations are server-controlled.'))
         clean = self.with_context({}, allowed_company_ids=self.env.companies.ids)
@@ -242,7 +246,7 @@ class Campaign(models.Model):
             return records
 
     def write(self, vals):
-        if set(vals) - (EDITABLE | SCOPE | {'active'}):
+        if set(vals) - (EDITABLE | SCOPE | {'active', 'line_ids'}):
             raise AccessError(_('Use campaign actions for protected values and product selection.'))
         with self.env.cr.savepoint():
             for c in self.sorted('company_id'):
@@ -259,8 +263,20 @@ class Campaign(models.Model):
                     raise UserError(_('Remove products and rebuild calculations before changing campaign scope.'))
                 if 'planner_id' in vals and vals['planner_id'] != c.planner_id.id and not self.env.user.has_group(PREFIX + 'group_markdown_admin'):
                     raise AccessError(_('Only a Markdown administrator may reassign a planner.'))
+                commands = vals.get('line_ids', [])
+                if not isinstance(commands, (list, tuple)):
+                    raise AccessError(_('Invalid product revision commands.'))
+                for command in commands:
+                    if (not isinstance(command, (list, tuple)) or len(command) != 3 or command[0] != 1
+                            or command[1] not in c.line_ids.ids or not isinstance(command[2], dict)
+                            or set(command[2]) - {'proposed_discount_pct', 'planner_notes', 'sequence'}):
+                        raise AccessError(_('Only editable values on existing campaign products may be revised here. Use validated product actions for selection.'))
                 before = {k: fields.Datetime.to_string(c[k]) for k in ('date_start', 'date_end') if k in vals}
-                c._set(vals)
+                for command in commands:
+                    c.line_ids.browse(command[1]).write(command[2])
+                header_values = {k: v for k, v in vals.items() if k != 'line_ids'}
+                if header_values:
+                    c._set(header_values)
                 c._validate_scope()
                 if before:
                     c._audit('offer_dates_revised', before=before, after={k: fields.Datetime.to_string(c[k]) for k in before})
@@ -831,6 +847,11 @@ class ReasonWizard(models.TransientModel):
     def create(self, vals_list):
         if any(set(v) - {'campaign_id', 'operation', 'reason'} for v in vals_list):
             raise AccessError(_('Reason wizard identity and company are server-controlled.'))
+        vals_list = [dict(v) for v in vals_list]
+        for v in vals_list:
+            for name in ('campaign_id', 'operation'):
+                if name not in v and self.env.context.get('default_' + name):
+                    v[name] = self.env.context['default_' + name]
         with self.env.cr.savepoint():
             clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
             records = super(ReasonWizard, clean).create(vals_list)

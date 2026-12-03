@@ -17,7 +17,7 @@
   <button name="action_cancel" type="object" string="Cancel" groups="gt_stock_markdown_planner.group_markdown_planner,gt_stock_markdown_planner.group_markdown_approver" invisible="state not in ('draft','submitted','approved','rejected') or (not is_approver and (not can_plan or state in ('submitted','approved')))"/>
   <field name="state" widget="statusbar" statusbar_visible="draft,submitted,approved,rejected,cancelled"/>
  </header><sheet>
-  <field name="can_review" invisible="1"/><field name="can_plan" invisible="1"/><field name="is_approver" invisible="1"/><field name="can_assign_planner" invisible="1"/><field name="currency_id" invisible="1"/><field name="active" invisible="1"/>
+  <field name="can_review" invisible="1"/><field name="can_plan" invisible="1"/><field name="is_approver" invisible="1"/><field name="can_assign_planner" invisible="1"/><field name="currency_id" invisible="1"/><field name="active" readonly="1" invisible="1"/>
   <div class="alert alert-info" role="status">Financial values are estimates. Warehouse determines stock analysis only. A future variant offer applies wherever the selected pricelist is used, including unaged units. Eligible stock is not a promotional quantity cap. Approval does not activate pricing.</div>
   <group><group><field name="reference"/><field name="name" readonly="state != 'draft' or not can_plan"/><field name="campaign_objective" readonly="state != 'draft' or not can_plan"/>
    <field name="company_id" readonly="state != 'draft' or total_product_count &gt; 0 or not can_plan"/><field name="warehouse_id" domain="[('company_id','=',company_id)]" readonly="state != 'draft' or total_product_count &gt; 0 or not can_plan"/>

@@ -171,6 +171,8 @@ class TestCampaign(MarkdownCase):
         self.quant()
         c = self.campaign()
         line = c.line_ids
+        c.write({'line_ids': [Command.update(line.id, {'proposed_discount_pct': 10})]})
+        self.assertEqual(line.proposed_unit_price, 90)
         line.proposed_discount_pct = 10
         self.assertEqual(line.suggested_discount_pct, 20)
         self.assertEqual(line.suggested_discount_snapshot, 20)
@@ -561,7 +563,7 @@ class TestCampaign(MarkdownCase):
         with self.assertRaises(AccessError):
             c.with_user(self.viewer).action_reject()
         self.assertEqual(c.with_user(self.approver).action_reject()['res_model'], model._name)
-        w = model.create({'campaign_id': c.id, 'operation': 'reject', 'reason': 'Review dates and objective'})
+        w = model.with_context(default_campaign_id=c.id, default_operation='reject').create({'reason': 'Review dates and objective'})
         with self.assertRaises(AccessError):
             w.with_user(self.planner).action_confirm()
         with self.assertRaises(AccessError):
