@@ -155,7 +155,7 @@ class InventoryBucket(models.Model):
     warehouse_id = fields.Many2one(related='line_id.warehouse_id', store=True)
     product_id = fields.Many2one(related='line_id.product_id')
     category_id = fields.Many2one(related='line_id.category_id', store=True, index=True)
-    uom_id = fields.Many2one(related='line_id.uom_id')
+    uom_id = fields.Many2one(related='line_id.uom_id', store=True)
     currency_id = fields.Many2one(related='line_id.currency_id')
     analysis_at = fields.Datetime(related='line_id.analysis_at')
     calculation_basis = fields.Text(related='line_id.calculation_basis')
