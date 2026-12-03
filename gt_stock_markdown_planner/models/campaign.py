@@ -93,6 +93,8 @@ class Campaign(models.Model):
     _reference_unique = models.Constraint('UNIQUE(company_id, reference)', 'Campaign reference must be unique per company.')
     _origin_unique = models.Constraint('UNIQUE(origin_token)', 'This scan selection already has a campaign.')
 
+    @api.depends_context('uid')
+    @api.depends('state', 'submission_snapshot_id')
     def _compute_can_review(self):
         for c in self:
             c.can_review = c.state == 'submitted' and c._independent(self.env.user)
@@ -150,7 +152,7 @@ class Campaign(models.Model):
         self.invalidate_recordset()
 
     def _set(self, values):
-        return super(Campaign, self.with_context({})).write(values)
+        return super(Campaign, self.with_context({}, allowed_company_ids=self.company_id.ids)).write(values)
 
     def _audit(self, event, reason='', before=None, after=None, product=None, previous=None):
         self.ensure_one()
@@ -184,7 +186,7 @@ class Campaign(models.Model):
             raise AccessError(_('Only Markdown Planners can create campaigns.'))
         if any(set(v) - (EDITABLE | SCOPE) for v in vals_list):
             raise AccessError(_('Workflow metadata, product lines and calculations are server-controlled.'))
-        clean = self.with_context({})
+        clean = self.with_context({}, allowed_company_ids=self.env.companies.ids)
         with self.env.cr.savepoint():
             prepared = []
             for v in vals_list:
@@ -326,7 +328,8 @@ class Campaign(models.Model):
         if self.state != 'draft':
             raise UserError(_('Products can only be added in Draft.'))
         w = self.env['gt.markdown.scan.wizard'].create({'company_id': self.company_id.id,
-            'warehouse_id': self.warehouse_id.id, 'pricelist_id': self.pricelist_id.id})
+            'warehouse_id': self.warehouse_id.id, 'pricelist_id': self.pricelist_id.id,
+            'minimum_age_days': self.minimum_age_days, 'minimum_available_qty': self.minimum_available_qty})
         # Private setter on the extension; target is never accepted in scanner create/write.
         w._set_target(self)
         return {'type': 'ir.actions.act_window', 'res_model': w._name, 'res_id': w.id, 'view_mode': 'form', 'target': 'current'}
@@ -560,6 +563,7 @@ class CampaignLine(models.Model):
     for _f in MEASURES:
         locals()[_f] = fields.Float(readonly=True, digits=False)
     del _f
+    proposed_discount_pct = fields.Float()
     scan_timestamp = fields.Datetime(readonly=True)
     calculation_timestamp = fields.Datetime(readonly=True)
     validation_status = fields.Selection(STATUSES, readonly=True, index=True)
@@ -599,7 +603,7 @@ class CampaignLine(models.Model):
         return values
 
     def _set(self, vals):
-        return super(CampaignLine, self.with_context({})).write(vals)
+        return super(CampaignLine, self.with_context({}, allowed_company_ids=self.company_id.ids)).write(vals)
 
     def _payload(self):
         self.ensure_one()
@@ -623,8 +627,7 @@ class CampaignLine(models.Model):
             old = self[key].id if self._fields[key].type == 'many2one' else self[key]
             new = current.get(key) or False
             if isinstance(old, (int, float)) and isinstance(new, (int, float)) and self._fields[key].type != 'many2one':
-                rounding = self.uom_id.rounding if key in QUANTITIES else None
-                different = float_compare(old, new, precision_rounding=rounding, precision_digits=None if rounding else 8) != 0
+                different = (self.uom_id.compare(old, new) if key in QUANTITIES else float_compare(old, new, precision_digits=8)) != 0
             else:
                 different = old != new
             if different:

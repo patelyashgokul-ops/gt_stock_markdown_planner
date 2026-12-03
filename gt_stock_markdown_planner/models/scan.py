@@ -1,5 +1,7 @@
 """Temporary, owner-scoped stock simulation. No inventory or price mutations."""
 from collections import defaultdict
+import hashlib
+import json
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import SQL

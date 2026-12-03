@@ -45,7 +45,7 @@ class CampaignScan(models.TransientModel):
                 campaign._set({'origin_token': token})
             campaign._set(dict(minimum_age_days=self.minimum_age_days, minimum_available_qty=self.minimum_available_qty,
                 scan_timestamp=self.scan_timestamp))
-            lm = self.env['gt.markdown.campaign.line'].with_context({})
+            lm = self.env['gt.markdown.campaign.line'].with_context({}, allowed_company_ids=campaign.company_id.ids)
             lines = super(CampaignLine, lm).create([dict(lm._values(v), campaign_id=campaign.id) for v in proposals])
             for line in lines:
                 campaign._audit('product_added', product=line.product_id, after=line._payload())

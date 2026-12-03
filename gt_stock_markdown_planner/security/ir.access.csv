@@ -10,8 +10,8 @@ access_scan_line_planner,scan line planner,gt.markdown.scan.line,group_markdown_
 scope_scan,scan scope,gt.markdown.scan.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 scope_scan_line,scan line scope,gt.markdown.scan.line,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id), ('wizard_id.create_uid', '=', user.id)]"
 access_campaign_viewer,campaign viewer,gt.markdown.campaign,group_markdown_viewer,r,
-access_campaign_planner,campaign planner,gt.markdown.campaign,group_markdown_planner,crw,
-access_campaign_approver,campaign approver,gt.markdown.campaign,group_markdown_approver,rw,
+access_campaign_planner,campaign planner,gt.markdown.campaign,group_markdown_planner,cru,
+access_campaign_approver,campaign approver,gt.markdown.campaign,group_markdown_approver,ru,
 access_campaign_line_viewer,campaign product viewer,gt.markdown.campaign.line,group_markdown_viewer,r,
 access_campaign_line_planner,campaign product planner,gt.markdown.campaign.line,group_markdown_planner,crud,
 access_revision_viewer,revision viewer,gt.markdown.campaign.revision,group_markdown_viewer,r,
