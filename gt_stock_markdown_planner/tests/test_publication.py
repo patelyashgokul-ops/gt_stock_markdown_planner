@@ -79,7 +79,7 @@ class TestPublication(TestCampaign):
         revision=c.approval_snapshot_id
         digest=revision.digest
         c._publication_preflight()
-        conflict=self.env['product.pricelist.item'].create({'pricelist_id:self.pricelist.id,'product_id':self.product.id,
+        conflict=self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'product_id':self.product.id,
             'applied_on':'0_product_variant','compute_price':'fixed','fixed_price':90,'date_start':c.date_start,'date_end':c.date_end})
         with self.assertRaises(ValidationError): c.action_publish()
         self.assertFalse(c.publication_ids)
