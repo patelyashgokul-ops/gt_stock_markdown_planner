@@ -1,5 +1,7 @@
 /** @odoo-module **/
-import { Component, onWillStart, onWillUnmount, useState } from "@odoo/owl";
+import { Component, onWillStart, onWillUnmount, proxy, useProps } from "@odoo/owl";
+import { standardActionServiceProps } from "@web/webclient/actions/action_plugin";
+import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { formatMonetary, formatFloat } from "@web/views/fields/formatters";
@@ -7,12 +9,12 @@ import { deserializeDateTime, formatDateTime, serializeDateTime } from "@web/cor
 
 export class MarkdownDashboard extends Component {
     static template = "gt_stock_markdown_planner.Dashboard";
-    static props = ["*"];
+    props = useProps(standardActionServiceProps);
     setup() {
         this.orm = useService("orm");
         this.action = useService("action");
         this.notification = useService("notification");
-        this.state = useState({ options: null, data: null, loading: true, refreshing: false,
+        this.state = proxy({ options: null, data: null, loading: true, refreshing: false,
             error: "", filters: { minimum_age_days: 30 }, dates: { period_from: "", period_to: "" } });
         this.sequence = 0;
         onWillStart(() => this.changeCompany());

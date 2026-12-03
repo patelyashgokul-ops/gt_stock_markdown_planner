@@ -147,7 +147,7 @@ class CampaignAnalytics(models.Model):
 
 class PublicationMarginReport(models.Model):
     _inherit = 'gt.markdown.publication.line'
-    report_current_floor = fields.Float(related='current_margin_floor', aggregator=False)
+    report_current_floor = fields.Float(string='Last Observed Applicable Floor', related='current_margin_floor', aggregator=False)
     report_margin_shortfall = fields.Float(compute='_compute_margin_reporting', aggregator=False)
     report_margin_violation = fields.Boolean(compute='_compute_margin_reporting')
     report_last_checked = fields.Datetime(related='publication_id.last_integrity_check_at')

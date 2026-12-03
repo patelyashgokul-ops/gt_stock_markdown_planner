@@ -13,15 +13,8 @@ from ..models.calculation import bucket
 
 
 @tagged('post_install', '-at_install')
-class TestReporting(MarkdownCase):
-    setUpClass = classmethod(TestCampaign.setUpClass.__func__)
-    quant = TestCampaign.quant
-    scan = TestCampaign.scan
-    wizard = TestCampaign.wizard
-    campaign = TestCampaign.campaign
-    dates = TestCampaign.dates
-    submitted = TestCampaign.submitted
-    approved = TestCampaign.approved
+class TestReporting(TestCampaign):
+    # Inherited workflow tests also exercise stored reporting-field recomputation.
 
     def service(self, user=None):
         return self.env['gt.markdown.dashboard'].with_user(user or self.planner).with_context(
