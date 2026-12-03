@@ -560,6 +560,21 @@ class TestCampaign(MarkdownCase):
         with self.assertRaises(ValidationError):
             c.with_user(self.approver)._publication_candidate()
 
+    def test_currency_reconfiguration_preserves_approved_totals(self):
+        """Historical totals must not use Monetary's live-increment cache rounding."""
+        self.product.list_price = 100.01
+        self.quant(qty=1)
+        c = self.approved()
+        self.assertEqual(c.total_estimated_clearance_revenue, 80.01)
+        old = c.approval_snapshot_id.payload
+        c.currency_id.sudo().rounding = 1
+        c.invalidate_recordset()
+        self.assertEqual(c.total_estimated_clearance_revenue, 80.01)
+        self.assertEqual(c.currency_rounding, .01)
+        self.assertEqual(c.approval_snapshot_id.payload, old)
+        with self.assertRaises(ValidationError):
+            c.with_user(self.approver)._publication_candidate()
+
     def test_integrated_approval_revision_no_business_mutation(self):
         """P3-T39,T68..70,T105..110,T114: Phase 1 -> 2 -> 3 -> stale -> revision."""
         q = self.quant(days=190)

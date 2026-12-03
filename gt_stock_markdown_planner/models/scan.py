@@ -220,7 +220,8 @@ class ScanWizard(models.TransientModel):
             vals['source_basis_hash'] = hashlib.sha256(json.dumps({
                 'category': product.categ_id.id, 'uom': product.uom_id.id,
                 'quant_dates': sorted((q.id, q.location_id.id, fields.Datetime.to_string(q.in_date),
-                    uom.round(q.quantity), uom.round(q.reserved_quantity)) for q in grouped[product.id]),
+                    uom.round(q.quantity) if finite(q.quantity) else str(q.quantity),
+                    uom.round(q.reserved_quantity) if finite(q.reserved_quantity) else str(q.reserved_quantity)) for q in grouped[product.id]),
                 'tax_basis': sorted((t.id, t.price_include) for t in taxes),
                 'rounding': w.currency_id.rounding,
             }, sort_keys=True).encode()).hexdigest()

@@ -3,7 +3,7 @@ import hashlib
 import json
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
-from odoo.tools import SQL, float_compare
+from odoo.tools import SQL, float_compare, float_round
 from .calculation import financial, finite, STATUSES
 from .scan import MONEY, FINANCIAL, BASIS
 
@@ -47,6 +47,7 @@ class Campaign(models.Model):
     active = fields.Boolean(default=True)
     company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company, index=True)
     currency_id = fields.Many2one('res.currency', required=True, readonly=True)
+    currency_rounding = fields.Float(required=True, readonly=True, digits=(16, 8))
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
     pricelist_id = fields.Many2one('product.pricelist', required=True, check_company=True)
     planner_id = fields.Many2one('res.users', required=True, default=lambda s: s.env.user)
@@ -87,11 +88,25 @@ class Campaign(models.Model):
     original_weighted_gross_margin_pct = fields.Float(compute='_compute_summary')
     proposed_weighted_gross_margin_pct = fields.Float(compute='_compute_summary')
     for _f in tuple(SUMMARY) + ('estimated_gross_profit_reduction', 'blocked_retail_exposure'):
-        locals()[_f] = fields.Monetary(compute='_compute_summary')
+        # Monetary's cache conversion uses the live currency increment. Keep native
+        # historical estimates even if currency configuration changes after approval.
+        locals()[_f] = fields.Float(compute='_compute_summary', digits=False)
     del _f
     can_review = fields.Boolean(compute='_compute_can_review', search='_search_can_review')
     _reference_unique = models.Constraint('UNIQUE(company_id, reference)', 'Campaign reference must be unique per company.')
     _origin_unique = models.Constraint('UNIQUE(origin_token)', 'This scan selection already has a campaign.')
+
+    def init(self):
+        # Preserve the captured line increment when upgrading early Phase 3 test
+        # records; empty Drafts use their stored currency's current increment.
+        self.env.cr.execute("SELECT to_regclass('gt_markdown_campaign_line')")
+        if not self.env.cr.fetchone()[0]:
+            return  # Fresh install: no campaign lines or historical campaigns exist yet.
+        self.env.cr.execute('''UPDATE gt_markdown_campaign c SET currency_rounding = COALESCE(
+            (SELECT l.currency_rounding FROM gt_markdown_campaign_line l
+             WHERE l.campaign_id = c.id AND l.currency_rounding > 0 ORDER BY l.id LIMIT 1),
+            (SELECT r.rounding FROM res_currency r WHERE r.id = c.currency_id))
+            WHERE c.currency_rounding IS NULL OR c.currency_rounding <= 0''')
 
     @api.depends_context('uid')
     @api.depends('state', 'submission_snapshot_id')
@@ -109,7 +124,7 @@ class Campaign(models.Model):
                 ('submission_snapshot_id.submitted_by_id', '!=', self.env.uid),
                 ('submission_snapshot_id.planner_id', '!=', self.env.uid)]
 
-    @api.depends('line_ids.validation_status', *['line_ids.' + f for f in SUMMARY.values()])
+    @api.depends('currency_rounding', 'line_ids.validation_status', *['line_ids.' + f for f in SUMMARY.values()])
     def _compute_summary(self):
         for c in self:
             eligible = c.line_ids.filtered(lambda l: l.validation_status == 'eligible')
@@ -118,11 +133,11 @@ class Campaign(models.Model):
             c.blocked_product_count = c.exception_count = len(blocked)
             c.validation_status = 'empty' if not c.line_ids else ('blocked' if blocked else 'eligible')
             for target, source in SUMMARY.items():
-                c[target] = c.currency_id.round(sum(eligible.mapped(source))) if c.currency_id else 0
+                c[target] = float_round(sum(eligible.mapped(source)), precision_rounding=c.currency_rounding) if c.currency_rounding else 0
             retail, revenue, cost = c.total_original_retail_value, c.total_estimated_clearance_revenue, c.total_inventory_cost
             c.original_weighted_gross_margin_pct = (retail - cost) / retail * 100 if retail else 0
             c.proposed_weighted_gross_margin_pct = c.total_estimated_gross_profit / revenue * 100 if revenue else 0
-            c.estimated_gross_profit_reduction = c.currency_id.round(retail - cost - c.total_estimated_gross_profit) if c.currency_id else 0
+            c.estimated_gross_profit_reduction = float_round(retail - cost - c.total_estimated_gross_profit, precision_rounding=c.currency_rounding) if c.currency_rounding else 0
             c.blocked_retail_exposure = sum(blocked.mapped('original_stock_retail_value'))
 
     def _scope(self):
@@ -205,7 +220,8 @@ class Campaign(models.Model):
                 if not sequences:
                     sequences = self.env['ir.sequence'].sudo().with_context({}).create({'name': 'Markdown ' + company.name,
                         'code': 'gt.markdown.campaign', 'company_id': company.id, 'prefix': 'MD/%(year)s/', 'padding': 5})
-                v.update(reference=sequences._next(), creator_id=self.env.uid, currency_id=company.currency_id.id, company_id=company.id)
+                v.update(reference=sequences._next(), creator_id=self.env.uid, currency_id=company.currency_id.id,
+                    currency_rounding=company.currency_id.rounding, company_id=company.id)
                 prepared.append(v)
             records = super(Campaign, clean).create(prepared)
             records._validate_scope()
@@ -251,6 +267,8 @@ class Campaign(models.Model):
 
     def _current(self):
         self._validate_scope()
+        if not self.line_ids:
+            return {}
         # Narrowly elevated read-only stock service: company, products and scanner
         # inputs are taken exclusively from the authorized persistent campaign.
         w = self.env['gt.markdown.scan.wizard'].sudo().with_context({}, allowed_company_ids=self.company_id.ids).new({
@@ -319,7 +337,8 @@ class Campaign(models.Model):
                 l._set(l._values(data))
                 if changes or reset_suggestions:
                     self._audit('calculations_refreshed', product=l.product_id, before=before, after=l._payload())
-            self._set({'last_validation_date': fields.Datetime.now(), 'scan_timestamp': fields.Datetime.now()})
+            self._set({'last_validation_date': fields.Datetime.now(), 'scan_timestamp': fields.Datetime.now(),
+                'currency_rounding': self.currency_id.rounding})
         return True
 
     def action_reset_suggestions(self):
@@ -367,7 +386,7 @@ class Campaign(models.Model):
         self.ensure_one()
         return dict(campaign_id=self.id, reference=self.reference, name=self.name, company_id=self.company_id.id,
             company_name=self.company_id.name, currency_id=self.currency_id.id, currency_name=self.currency_id.name,
-            currency_rounding=self.currency_id.rounding, warehouse_id=self.warehouse_id.id, warehouse_name=self.warehouse_id.display_name,
+            currency_rounding=self.currency_rounding, warehouse_id=self.warehouse_id.id, warehouse_name=self.warehouse_id.display_name,
             pricelist_id=self.pricelist_id.id, pricelist_name=self.pricelist_id.display_name,
             date_start=fields.Datetime.to_string(self.date_start), date_end=fields.Datetime.to_string(self.date_end),
             creator_id=self.creator_id.id, creator_name=self.creator_id.display_name, planner_id=self.planner_id.id,

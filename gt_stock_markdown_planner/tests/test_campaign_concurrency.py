@@ -17,7 +17,7 @@ from odoo.exceptions import UserError, ValidationError
 def committed_fixture(registry, submitted=False, second=False):
     """Dedicated companies intentionally retained as evidence in the disposable test DB."""
     with registry.cursor() as cr:
-        env = api.Environment(cr, SUPERUSER_ID, {})
+        env = api.Environment(cr, SUPERUSER_ID, {'install_demo': True, 'no_reset_password': True})
         company = env['res.company'].create({'name': 'P3 race ' + uuid.uuid4().hex[:8]})
         cid = company.id
         scoped = env(context={'allowed_company_ids': [cid]})
