@@ -157,6 +157,57 @@ class TestPublication(TestCampaign):
         self.assertEqual(self.env['product.pricelist.item'].search_count([]),before)
         self.assertFalse(c.audit_ids.filtered(lambda a:a.event_type=='publication_completed'))
 
+    def test_p4_sales_quotation_dates_and_existing_prices(self):
+        """P4-T105..111: sale.order uses order date; existing values are retained."""
+        self.quant()
+        c=self.published()
+        partner=self.env['res.partner'].create({'name':'P4 Clearance Customer'})
+        orders=self.env['sale.order']
+        for date,price in [(c.date_start-timedelta(seconds=1),100),(c.date_start,80),(c.date_end+timedelta(seconds=1),100)]:
+            order=orders.create({'partner_id':partner.id,'company_id':self.company.id,'pricelist_id':c.pricelist_id.id,
+                'date_order':date,'order_line':[Command.create({'product_id':self.product.id,'product_uom_qty':1})]})
+            self.assertEqual(order.order_line.price_unit,price)
+            self.assertEqual(order.order_line.discount,0)
+            orders |= order
+        prior=orders.order_line.mapped('price_unit')
+        c.action_cancel_published('Quotation preservation verification')
+        self.assertEqual(orders.order_line.mapped('price_unit'),prior)
+        # Supported native repricing keeps the quotation's pricing date.
+        orders[1]._recompute_prices()
+        self.assertEqual(orders[1].order_line.price_unit,100)
+
+    def test_p4_company_access_after_publication(self):
+        """P4-T99..104: publication evidence and all business actions are scoped."""
+        self.quant()
+        c=self.published()
+        isolated=self.env['res.users'].create({'name':'P4 isolated approver','login':'p4_isolated_approver',
+            'company_id':self.other.id,'company_ids':[Command.set(self.other.ids)],'group_ids':[Command.set(self.approver.group_ids.ids)]})
+        for rec in (c.publication_ids,c.publication_ids.publication_line_ids):
+            with self.assertRaises(AccessError): rec.with_user(isolated).with_context(allowed_company_ids=self.other.ids).read()
+        for action,args in [('action_publish',[]),('action_cancel_published',['Unauthorized company cancellation']),('action_check_publication_integrity',[])]:
+            with self.assertRaises(AccessError): getattr(c.with_user(isolated).with_context(allowed_company_ids=self.company.ids),action)(*args)
+
+    def test_p4_uninstall_hook_exact_owned_rules(self):
+        """P4-T119: supported uninstall hook removes exact ownership only."""
+        from ..hooks import uninstall_hook
+        self.quant()
+        c=self.published()
+        unrelated=self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist2.id,'compute_price':'fixed','fixed_price':99})
+        uninstall_hook(self.env)
+        self.assertFalse(c.publication_ids.publication_line_ids.generated_pricelist_item_id)
+        self.assertTrue(unrelated.exists())
+
+    def test_p4_missed_active_interval_and_repeat_cron(self):
+        """P4-T56,57: observed Scheduled -> Expired creates no invented Active event."""
+        self.quant()
+        c=self.published()
+        with patch('odoo.fields.Datetime.now',return_value=c.date_end+timedelta(seconds=1)):
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+        self.assertEqual(c.state,'expired')
+        self.assertFalse(c.audit_ids.filtered(lambda a:a.event_type=='active_status_observed'))
+        self.assertEqual(len(c.audit_ids.filtered(lambda a:a.event_type=='expired_status_observed')),1)
+
     def test_p4_missing_rule_blocks_cancellation_and_records_exception(self):
         """P4-T70,77: unexpected removal never becomes false successful cancellation."""
         self.quant()

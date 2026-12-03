@@ -154,8 +154,8 @@ class ScanWizard(models.TransientModel):
         for quant in quants:
             grouped[quant.product_id.id].append(quant)
         products = w.env['product.product'].browse(list(grouped))
-        # Dedicated empty pricelist is the supported deterministic baseline. Reject *all* existing
-        # rules, including inactive-date/quantity rules: subsequent sale quantities must not change it.
+        # Catalog fallback is the baseline. Ignore expired history, managed offers,
+        # and unrelated products; publication checks the approved offer interval.
         from .pricing import applies
         all_rules = w.env['product.pricelist.item'].search([('pricelist_id', '=', w.pricelist_id.id)])
         normal = products._price_compute('list_price', company=w.company_id, currency=w.currency_id, date=timestamp)
@@ -202,7 +202,7 @@ class ScanWizard(models.TransientModel):
                 errors['missing_policy'] = 'No active policy and applicable age rule.'
             taxes = product.taxes_id.filtered(lambda t: t.company_id == w.company_id)
             if pricing_rules or any(t.price_include for t in taxes.flatten_taxes_hierarchy()) or w.company_id.account_price_include == 'tax_included':
-                errors['pricing'] = 'Requires an empty company-owned catalog-fallback pricelist and tax-exclusive catalog basis.'
+                errors['pricing'] = 'Requires a company-owned catalog-fallback pricelist without applicable ordinary current/future rules and a tax-exclusive catalog basis.'
             price, cost = normal[product.id], product.standard_price
             if product.cost_currency_id != w.currency_id:
                 errors['cost'] = 'Unsupported cost currency basis.'

@@ -340,7 +340,7 @@ class Campaign(models.Model):
         return current
 
     def _conflicts(self):
-        # Inclusive overlap is deliberately conservative until Phase 4 boundary verification.
+        # Verified native date validity includes both endpoints.
         domain = [('id', '!=', self.id), ('company_id', '=', self.company_id.id),
             ('pricelist_id', '=', self.pricelist_id.id), ('state', 'in', ['submitted', 'approved', 'scheduled', 'active']),
             ('date_start', '<=', self.date_end), ('date_end', '>=', self.date_start),
@@ -386,7 +386,7 @@ class Campaign(models.Model):
             raise AccessError(_('Current-data review requires a planner or approver.'))
         try:
             self._revalidate()
-            message = _('Current stock, cost, policy, pricing and offer dates match the proposal. Native pricing conflicts require Phase 4 verification.')
+            message = _('Current stock, cost, policy, pricing and offer dates match the proposal. Use Validate Publication for authoritative native rule conflict checks.')
         except (ValidationError, UserError) as error:
             message = str(error)
         model = self.env['gt.markdown.validation.wizard'].with_context({}, allowed_company_ids=self.company_id.ids)
