@@ -132,6 +132,21 @@ class TestPublication(TestCampaign):
         self.assertTrue(overlaps(c.date_start,c.date_end,c.date_end,None))
         self.assertFalse(overlaps(None,c.date_start-timedelta(seconds=1),c.date_start,None))
 
+    def test_p4_inaccessible_native_conflict_blocks_without_disclosure(self):
+        self.quant()
+        c=self.approved().with_user(self.approver)
+        rule=self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'applied_on':'3_global','compute_price':'fixed','fixed_price':90,'min_quantity':100})
+        original=type(rule).check_access
+        def check(records,operation):
+            if not records.env.su and operation=='read' and rule.id in records.ids:
+                raise AccessError('Injected ordinary pricing record restriction')
+            return original(records,operation)
+        with patch.object(type(rule),'check_access',check):
+            with self.assertRaises(ValidationError) as error: c.action_publish()
+        self.assertIn('details require an authorized pricing manager',str(error.exception))
+        self.assertNotIn('rule #%s'%rule.id,str(error.exception))
+        self.assertFalse(c.publication_ids)
+
     def test_p4_stale_inputs_and_states(self):
         """P4-T02..17: current authoritative inputs and past start cannot publish."""
         q=self.quant()

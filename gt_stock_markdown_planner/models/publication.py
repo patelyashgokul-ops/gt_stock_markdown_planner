@@ -218,9 +218,10 @@ class CampaignPublication(models.Model):
             raise UserError(_('A published campaign cannot be withdrawn or republished.'))
 
     def _native_conflicts(self):
+        self._validate_scope()
         if not self.date_start or not self.date_end:
             raise ValidationError(_('Invalid dates: both approved offer datetimes are required.'))
-        rules = self.env['product.pricelist.item'].search(Domain.AND([
+        rules = self.env['product.pricelist.item'].sudo().with_context({}, allowed_company_ids=self.company_id.ids).search(Domain.AND([
             self.pricelist_id._get_applicable_rules_domain(self.line_ids.product_id),
             ['|', ('date_start', '=', False), ('date_start', '<=', self.date_end),
              '|', ('date_end', '=', False), ('date_end', '>=', self.date_start)]]))
@@ -228,6 +229,11 @@ class CampaignPublication(models.Model):
         for line in self.line_ids:
             for r in rules:
                 if applies(r, line.product_id) and overlaps(self.date_start, self.date_end, r.date_start, r.date_end):
+                    try:
+                        r.with_env(self.env).check_access('read')
+                    except AccessError:
+                        conflicts.append(_('An applicable native pricing rule conflicts. Its details require an authorized pricing manager.'))
+                        continue
                     conflicts.append('%s / %s: rule #%s, scope %s, %s to %s, calculation %s%s' % (
                         line.product_id.display_name, self.pricelist_id.display_name, r.id, r.applied_on,
                         r.date_start or 'unbounded', r.date_end or 'unbounded', r.compute_price,
