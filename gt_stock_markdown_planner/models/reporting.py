@@ -83,11 +83,11 @@ class InventoryLine(models.Model):
     category_id = fields.Many2one('product.category', index=True)
     policy_id = fields.Many2one('gt.markdown.policy', index=True)
     uom_id = fields.Many2one('uom.uom', required=True)
-    result_status = fields.Selection(STATUSES, index=True)
+    result_status = fields.Selection(STATUSES, string='Proposal Eligibility', index=True)
     exception_code = fields.Char()
-    exception_message = fields.Text()
+    exception_message = fields.Text(string='Review Reason')
     source_basis_hash = fields.Char(readonly=True)
-    valid_cost = fields.Boolean()
+    valid_cost = fields.Boolean(string='Valid Estimated Cost')
     for name in ('total_warehouse_available_qty', 'reserved_qty', 'eligible_aging_qty', 'unknown_age_qty',
                  'oldest_estimated_age_days', 'weighted_average_age_days', 'estimated_unit_cost',
                  'suggested_discount_pct', 'minimum_margin_pct'):
@@ -504,13 +504,12 @@ class Dashboard(models.AbstractModel):
         campaigns = self.env['gt.markdown.campaign'].search(self._campaign_domain(filters))
         if any(c.currency_id != self.env.company.currency_id for c in campaigns):
             raise ValidationError(_('Historical campaigns use a different currency. Narrow the report scope; currency conversion is not supported.'))
-        rows, rows_by_campaign = [], {}
+        rows_by_campaign = {}
         categories = self.env['product.category']
         if filters.get('category_id'):
             categories = categories.search([('id', 'child_of', filters['category_id'])])
         for campaign in campaigns:
             rows_by_campaign[campaign.id] = [r for r in campaign._report_rows() if not categories or r.get('category_id') in categories.ids]
-            rows.extend(rows_by_campaign[campaign.id])
         estimates = combine_financial_summaries(aggregate(rows_by_campaign[c.id],c.currency_rounding) for c in campaigns)
         now = fields.Datetime.now()
         soon = now+timedelta(days=7)

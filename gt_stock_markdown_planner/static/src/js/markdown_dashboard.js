@@ -1,5 +1,5 @@
 /** @odoo-module **/
-import { Component, onWillStart, onWillUnmount, proxy, useProps } from "@odoo/owl";
+import { Component, onMounted, onWillStart, onWillUnmount, proxy, signal, useProps } from "@odoo/owl";
 import { standardActionServiceProps } from "@web/webclient/actions/action_plugin";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
@@ -10,6 +10,7 @@ import { deserializeDateTime, formatDateTime, serializeDateTime } from "@web/cor
 export class MarkdownDashboard extends Component {
     static template = "gt_stock_markdown_planner.Dashboard";
     props = useProps(standardActionServiceProps);
+    exceptionRef = signal.ref();
     setup() {
         this.orm = useService("orm");
         this.action = useService("action");
@@ -18,6 +19,11 @@ export class MarkdownDashboard extends Component {
             error: "", filters: { minimum_age_days: 30 }, dates: { period_from: "", period_to: "" } });
         this.sequence = 0;
         onWillStart(() => this.changeCompany());
+        onMounted(() => {
+            if (this.props.action.params?.focus === "exceptions") {
+                this.exceptionRef()?.scrollIntoView({ block: "start" });
+            }
+        });
         onWillUnmount(() => { this.sequence++; });
     }
     async changeCompany(companyId = null) {
