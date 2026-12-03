@@ -130,3 +130,58 @@ class TestCampaignConcurrency(TransactionCase):
         results = self.race(f, [(f['planner'], 'gt.markdown.scan.wizard', f['scans'][0], 'action_create_campaign', [])] * 2)
         self.assertEqual([r['result'] for r in results], ['success', 'success'])
         self.assertEqual([r['return']['res_id'] for r in results], f['campaigns'] * 2)
+
+    def test_concurrent_first_scan_application(self):
+        """First application itself is idempotent across two independent requests."""
+        f = committed_fixture(self.registry)
+        with self.registry.cursor() as cr:
+            env = api.Environment(cr, f['planner'], {'allowed_company_ids': [f['company']]})
+            old = env['gt.markdown.scan.wizard'].browse(f['scans'][0])
+            scan = env['gt.markdown.scan.wizard'].create({'company_id': f['company'], 'warehouse_id': old.warehouse_id.id,
+                'pricelist_id': old.pricelist_id.id, 'product_ids': [Command.set(old.product_ids.ids)]})
+            scan.action_scan()
+            scan.action_select_eligible()
+            f['scans'] = scan.ids
+            cr.commit()
+        results = self.race(f, [(f['planner'], 'gt.markdown.scan.wizard', f['scans'][0], 'action_create_campaign', [])] * 2)
+        self.assertEqual([r['result'] for r in results], ['success', 'success'])
+        self.assertEqual(results[0]['return']['res_id'], results[1]['return']['res_id'])
+        with self.registry.cursor() as cr:
+            env = api.Environment(cr, SUPERUSER_ID, {})
+            self.assertEqual(env['gt.markdown.campaign'].search_count([('company_id', '=', f['company'])]), 2)
+
+    def test_concurrent_duplicate_submission(self):
+        f = committed_fixture(self.registry)
+        results = self.race(f, [(f['planner'], 'gt.markdown.campaign', f['campaigns'][0], 'action_submit', [])] * 2)
+        self.assertEqual(sorted(r['result'] for r in results), ['blocked', 'success'])
+        with self.registry.cursor() as cr:
+            c = api.Environment(cr, SUPERUSER_ID, {})['gt.markdown.campaign'].browse(f['campaigns'][0])
+            self.assertEqual(len(c.revision_ids), 1)
+            self.assertEqual(len(c.workflow_activity_ids), 1)
+
+    def test_concurrent_product_edit_and_submission(self):
+        f = committed_fixture(self.registry)
+        with self.registry.cursor() as cr:
+            line_id = api.Environment(cr, SUPERUSER_ID, {})['gt.markdown.campaign'].browse(f['campaigns'][0]).line_ids.id
+        self.race(f, [(f['planner'], 'gt.markdown.campaign.line', line_id, 'write', [{'proposed_discount_pct': 10}]),
+            (f['planner'], 'gt.markdown.campaign', f['campaigns'][0], 'action_submit', [])])
+        with self.registry.cursor() as cr:
+            c = api.Environment(cr, SUPERUSER_ID, {})['gt.markdown.campaign'].browse(f['campaigns'][0])
+            self.assertEqual(c.state, 'submitted')
+            self.assertEqual(c.line_ids.proposed_discount_pct, c.submission_snapshot_id.payload['lines'][0]['proposed_discount_pct'])
+
+    def test_concurrent_edit_and_approval(self):
+        f = committed_fixture(self.registry, submitted=True)
+        results = self.race(f, [(f['planner'], 'gt.markdown.campaign', f['campaigns'][0], 'write', [{'name': 'Invalid submitted edit'}]),
+            (f['reviewers'][0], 'gt.markdown.campaign', f['campaigns'][0], 'action_approve', [])])
+        self.assertEqual([r['result'] for r in results], ['blocked', 'success'])
+
+    def test_concurrent_approval_and_cancellation(self):
+        f = committed_fixture(self.registry, submitted=True)
+        self.race(f, [(f['reviewers'][0], 'gt.markdown.campaign', f['campaigns'][0], 'action_approve', []),
+            (f['reviewers'][1], 'gt.markdown.campaign', f['campaigns'][0], 'action_cancel', ['Concurrent cancellation'])])
+        with self.registry.cursor() as cr:
+            c = api.Environment(cr, SUPERUSER_ID, {})['gt.markdown.campaign'].browse(f['campaigns'][0])
+            self.assertEqual(c.state, 'cancelled')
+            self.assertFalse(c.approval_snapshot_id)
+            self.assertEqual(len(c.audit_ids.filtered(lambda a: a.event_type == 'cancelled')), 1)
