@@ -50,8 +50,15 @@ def financial(price, cost, discount, margin, quantity, currency):
         errors['input'] = 'Discount and minimum gross margin must be finite, at least zero and below 100%.'
     if errors:
         return values, errors
-    proposed = currency.round(price * (1 - discount / 100))
-    floor = float_round(cost / (1 - margin / 100), precision_rounding=currency.rounding, rounding_method='UP')
+    raw_price = price * (1 - discount / 100)
+    raw_floor = cost / (1 - margin / 100)
+    # Finite inputs can still overflow intermediate/extended calculations.
+    if not finite(raw_floor) or not finite(currency.rounding) or currency.rounding <= 0 or any(
+            not finite(v) for v in (cost * quantity, price * quantity, raw_price / currency.rounding,
+                                    raw_floor / currency.rounding)):
+        return {}, {'input': 'Calculation exceeds the supported finite monetary range.'}
+    proposed = currency.round(raw_price)
+    floor = float_round(raw_floor, precision_rounding=currency.rounding, rounding_method='UP')
     original_margin = (price - cost) / price * 100
     proposed_margin = (proposed - cost) / proposed * 100 if proposed > 0 else 0
     values.update(

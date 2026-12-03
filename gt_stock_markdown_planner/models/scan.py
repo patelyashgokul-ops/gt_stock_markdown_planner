@@ -117,8 +117,8 @@ class ScanWizard(models.TransientModel):
             for code in ('margin', 'unknown_age', 'missing_policy', 'cost'):
                 parts.append('%s: %d' % (dict(STATUSES)[code], len(lines.filtered(lambda l: code in (l.exception_code or '').split(',')))))
             for label, records in [('Eligible estimates', eligible), ('Selected estimates', selected)]:
-                parts.append('%s (%s): cost %.2f; revenue %.2f; gross profit %.2f; markdown %.2f' % (
-                    label, w.currency_id.name, *[sum(records.mapped(f)) for f in (
+                parts.append('%s (%s): cost %s; revenue %s; gross profit %s; markdown %s' % (
+                    label, w.currency_id.name, *[w.currency_id.format(sum(records.mapped(f))) for f in (
                         'inventory_cost_value', 'estimated_clearance_revenue', 'estimated_gross_profit', 'estimated_markdown_value')]))
             w.summary = '\n'.join(parts)
 
@@ -223,7 +223,8 @@ class ScanWizard(models.TransientModel):
             values = self._build_results(timestamp)
             self.line_ids.unlink()
             # Private ORM path; clients cannot supply calculated data through create or context.
-            super(ScanLine, self.env['gt.markdown.scan.line']).create(values)
+            line_model = self.env['gt.markdown.scan.line'].with_context({}, allowed_company_ids=self.company_id.ids)
+            super(ScanLine, line_model).create(values)
             super(ScanWizard, self).write({'scan_status': 'done', 'scan_timestamp': timestamp})
         return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'current'}
 

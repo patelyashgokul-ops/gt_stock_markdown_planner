@@ -220,7 +220,8 @@ class TestScan(MarkdownCase):
         self.assertEqual(self.scan()[1].result_status, 'pricing')
         rule.unlink()
         tax = self.env['account.tax'].create({'name': 'Included', 'amount': 10, 'company_id': self.company.id,
-            'price_include_override': 'tax_included'})
+            'price_include_override': 'tax_included', 'tax_group_id': self.env['account.tax.group'].create({
+                'name': 'Scan tax group', 'company_id': self.company.id}).id})
         self.product.taxes_id = tax
         self.assertEqual(self.scan()[1].result_status, 'pricing')
 
@@ -272,6 +273,7 @@ class TestScan(MarkdownCase):
         self.assertIn('Selected estimates', w.summary)
         proposal = w._validated_proposals()[0]
         self.assertEqual(proposal['proposed_unit_price'], 80)
+        self.assertEqual(proposal['result_status'], 'eligible')
         self.assertTrue(proposal['requires_independent_revalidation'])
         line.proposed_discount_pct = 30
         self.assertFalse(line.selected)
@@ -305,6 +307,52 @@ class TestScan(MarkdownCase):
             with self.assertRaises(RuntimeError):
                 w.action_scan()
         self.assertEqual(w.line_ids.ids, old_ids)
+
+    def test_precision_unknown_and_default_context(self):
+        """Extra regressions: native cost precision, unrounded weighted ages, no default/context bypass."""
+        self.quant(1, days=100)
+        self.product.standard_price = 60.004
+        w = self.wizard()
+        w = w.with_context(default_selected=True, no_variant_attributes_price_extra=99999,
+                           default_source_exception_code=False, default_proposed_unit_price=99999)
+        w.action_scan()
+        line = w.line_ids
+        self.assertEqual(line.estimated_unit_cost, 60.004)
+        self.assertEqual(line.original_unit_price, 100)
+        self.assertFalse(line.selected)
+        self.assertEqual(line.minimum_allowed_price, 80.01)
+        self.assertEqual(line.result_status, 'margin')
+        line.proposed_discount_pct = 20
+        self.assertEqual(line.result_status, 'margin')
+        # Missing/invalid quant date is impossible via normal ORM (required in_date).
+        # Simulate the date accessor's unavailable value without weakening the schema.
+        with patch('odoo.addons.gt_stock_markdown_planner.models.scan.age_days', return_value=None):
+            w.action_scan()
+        self.assertEqual(w.line_ids.result_status, 'unknown_age')
+        self.assertEqual(w.line_ids.unknown_age_qty, 1)
+        self.assertEqual(w.line_ids.eligible_aging_qty, 0)
+        clean = self.env['gt.markdown.scan.wizard'].with_user(self.planner).with_context(
+            default_scan_status='done', default_line_ids=[Command.create({'product_id': self.product.id})],
+            default_calculation_basis='fabricated').create({
+                'company_id': self.company.id, 'warehouse_id': self.warehouse.id, 'pricelist_id': self.pricelist.id})
+        self.assertEqual(clean.scan_status, 'draft')
+        self.assertFalse(clean.line_ids)
+        self.assertNotEqual(clean.calculation_basis, 'fabricated')
+
+    def test_unrounded_weighted_policy_and_shared_location(self):
+        self.quant(1, days=180)
+        self.quant(999, days=181)
+        w, line = self.scan()
+        self.assertAlmostEqual(line.weighted_average_age_days, 180.999)
+        self.assertEqual(line.suggested_discount_pct, 20)
+        self.assertEqual(line.policy_threshold_days, 0)
+        shared = self.env['stock.location'].create({'name': 'Shared internal', 'usage': 'internal',
+            'company_id': False, 'location_id': self.warehouse.lot_stock_id.id})
+        self.quant(500, location=shared)
+        # Native quant company is related to location: shared-location quants have no company.
+        # The scanner conservatively omits these unassigned quants rather than attributing ownership.
+        w.action_scan()
+        self.assertEqual(w.line_ids.total_warehouse_available_qty, 1000)
 
     def test_security_and_fabrication(self):
         """P2-T67..70,T73..75: role, owner and direct ORM protections."""
