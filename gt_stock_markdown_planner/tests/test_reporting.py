@@ -71,6 +71,8 @@ class TestReporting(TestCampaign):
         self.assertEqual(line.reserved_qty, 10)
         self.assertEqual(line.bucket_91_180_qty, 20)
         self.assertEqual(line.bucket_181_365_qty, 80)
+        bucket_lines = self.env['gt.markdown.inventory.bucket'].search([('line_id','=',line.id)])
+        self.assertEqual({b.bucket: b.available_qty for b in bucket_lines}, {'91_180':20, '181_365':80})
         self.assertEqual(q.quantity, 30)
         self.assertEqual(q.reserved_quantity, 10)
         self.assertEqual(before, {m: self.env[m].search_count([]) for m in before})

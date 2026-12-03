@@ -47,3 +47,6 @@ scope_inventory_snapshot,inventory snapshot company,gt.markdown.inventory.snapsh
 access_inventory_line_viewer,inventory line reader,gt.markdown.inventory.line,group_markdown_viewer,r,
 access_inventory_line_planner,inventory line refresh,gt.markdown.inventory.line,group_markdown_planner,crud,
 scope_inventory_line,inventory line company,gt.markdown.inventory.line,,crud,"[('company_id', 'in', company_ids)]"
+access_inventory_bucket_viewer,inventory bucket reader,gt.markdown.inventory.bucket,group_markdown_viewer,r,
+access_inventory_bucket_planner,inventory bucket refresh,gt.markdown.inventory.bucket,group_markdown_planner,cr,
+scope_inventory_bucket,inventory bucket company,gt.markdown.inventory.bucket,,crud,"[('company_id', 'in', company_ids)]"
