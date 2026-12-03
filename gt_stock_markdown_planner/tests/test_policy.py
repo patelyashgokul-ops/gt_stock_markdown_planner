@@ -85,7 +85,10 @@ class TestPolicy(MarkdownCase):
         self.assertEqual(module.license, 'OPL-1')
         for name in ('policy_form','policy_list','policy_search','menu_policies'):
             self.assertTrue(self.env.ref('gt_stock_markdown_planner.'+name))
-        self.assertFalse(self.env.ref('gt_stock_markdown_planner.demo_policy', raise_if_not_found=False))
+        demo = self.env.ref('gt_stock_markdown_planner.demo_policy', raise_if_not_found=False)
+        self.assertEqual(bool(demo), bool(module.demo))
+        if demo:
+            self.assertFalse(demo.active)
 
     def test_uniqueness(self):
         p = self.policy()
@@ -155,7 +158,8 @@ class TestPolicy(MarkdownCase):
 
     def test_demo_loader_inactive(self):
         from odoo.tools.convert import convert_file
-        convert_file(self.env, 'gt_stock_markdown_planner', 'demo/policies.xml', {}, mode='init')
+        if not self.env.ref('gt_stock_markdown_planner.demo_policy', raise_if_not_found=False):
+            convert_file(self.env, 'gt_stock_markdown_planner', 'demo/policies.xml', {}, mode='init')
         demo = self.env.ref('gt_stock_markdown_planner.demo_policy')
         self.assertFalse(demo.active)
         self.assertEqual(demo.line_ids.mapped('minimum_age_days'), [0,31,61,91,181,366])

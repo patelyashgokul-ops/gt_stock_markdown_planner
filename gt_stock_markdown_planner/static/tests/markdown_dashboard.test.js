@@ -1,5 +1,5 @@
 import { expect, test } from "@odoo/hoot";
-import { MarkdownDashboard } from "../src/js/markdown_dashboard";
+import { MarkdownDashboard } from "@gt_stock_markdown_planner/js/markdown_dashboard";
 
 function deferred() {
     let resolve;
