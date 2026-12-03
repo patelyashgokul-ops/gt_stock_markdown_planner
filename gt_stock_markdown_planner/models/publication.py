@@ -215,6 +215,8 @@ class CampaignPublication(models.Model):
 
     def _publication_preflight(self):
         self._role('approver')
+        if self.env.ref('product.group_product_pricelist') not in self.env.ref('base.group_user').sudo().implied_ids:
+            raise ValidationError(_('Enable the native Pricelists setting before publishing offers.'))
         conflicts = self._native_conflicts()
         if conflicts:
             raise ValidationError(_('Native pricelist conflict:\n%s', '\n'.join(conflicts)))

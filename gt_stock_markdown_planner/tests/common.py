@@ -5,6 +5,9 @@ class MarkdownCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # Publication uses the native Pricelists feature. This also prevents stock
+        # settings from legitimately archiving pricelists during warehouse setup.
+        cls.env.ref('base.group_user').write({'implied_ids': [Command.link(cls.env.ref('product.group_product_pricelist').id)]})
         cls.Policy = cls.env['gt.markdown.policy']
         cls.other = cls.env['res.company'].create({'name': 'Markdown isolated company'})
         cls.root = cls.env['product.category'].create({'name': 'Markdown Root'})

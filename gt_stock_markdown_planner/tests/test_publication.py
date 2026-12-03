@@ -275,7 +275,7 @@ class TestPublication(TestCampaign):
         b.action_approve()
         b.action_publish()
         third=self.product.copy({'name':'P4 unrelated native product'})
-        r=self.env['product.pricelist.item'].create({'pricelist_id:self.pricelist.id,'applied_on':'0_product_variant',
+        r=self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'applied_on':'0_product_variant',
             'product_id':third.id,'compute_price':'fixed','fixed_price':90})
         r.fixed_price=85
         with self.assertRaises(ValidationError),self.cr.savepoint(): r.product_id=self.product
