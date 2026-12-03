@@ -412,6 +412,11 @@ class CampaignPublication(models.Model):
     def _reporting_data(self):
         """Phase 5 contract: private, access-checked estimates, never realized sales."""
         self._scope()
+        if len(self.company_id) > 1:
+            raise ValidationError(_('Select one company for financial reporting.'))
+        if not (self.env.user.has_group('gt_stock_markdown_planner.group_markdown_planner')
+                or self.env.user.has_group('gt_stock_markdown_planner.group_markdown_approver')):
+            raise AccessError(_('Current inventory reporting requires a Markdown Planner or Approver.'))
         data = {s + '_count': len(self.filtered(lambda c: c.state == s)) for s in
                 ('draft', 'submitted', 'approved', 'scheduled', 'active', 'expired', 'cancelled')}
         data.update(estimated_clearance_revenue=sum(self.mapped('total_estimated_clearance_revenue')),
@@ -425,7 +430,19 @@ class CampaignPublication(models.Model):
                 key = '%s/%s/%s' % (c.company_id.id, c.warehouse_id.id, line.product_id.id)
                 exposure[key] = max(exposure.get(key, 0), line.inventory_cost_value)
         data['estimated_stock_exposure_by_scope'] = exposure
-        data['current_inventory_exposure'] = None  # Requires a fresh authorized scan.
+        current = {}
+        for c in self.filtered(lambda c: c.state not in ('cancelled', 'expired')):
+            for product_id, values in c._current().items():
+                key = '%s/%s/%s' % (c.company_id.id, c.warehouse_id.id, product_id)
+                cost, qty = values.get('estimated_unit_cost'), values.get('eligible_aging_qty')
+                if finite(cost) and cost > 0 and finite(qty) and qty >= 0:
+                    current[key] = max(current.get(key, 0), cost * qty)
+        data['current_inventory_exposure_by_scope'] = current
+        data['eligible_aging_stock_value'] = sum(current.values())
+        data['company_id'] = self.company_id.id if self else self.env.company.id
+        data['currency_id'] = self.company_id.currency_id.id if self else self.env.company.currency_id.id
+        data['pending_approval_count'] = data['submitted_count']
+        data['approved_unpublished_campaign_count'] = data['approved_count']
         exceptions = self.publication_ids.exception_ids.filtered(lambda e: not e.resolved_at)
         data['current_margin_violation_count'] = len(exceptions.filtered(lambda e: e.exception_key.startswith('margin:')))
         data['publication_integrity_exception_count'] = len(exceptions)

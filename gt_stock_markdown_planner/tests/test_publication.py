@@ -157,6 +157,27 @@ class TestPublication(TestCampaign):
         self.assertEqual(self.env['product.pricelist.item'].search_count([]),before)
         self.assertFalse(c.audit_ids.filtered(lambda a:a.event_type=='publication_completed'))
 
+    def test_p4_twentieth_rule_failure_rolls_back(self):
+        """P4-T85..88: a final product failure leaves no partial 19-product success."""
+        products=self.env['product.product'].create([dict(name='P4 atomic %s'%i,is_storable=True,list_price=100,standard_price=60,taxes_id=[Command.clear()]) for i in range(20)])
+        for product in products: self.quant(product=product)
+        c=self.campaign(product_ids=[Command.set(products.ids)])
+        c.action_submit()
+        c=c.with_user(self.approver)
+        c.action_approve()
+        original=type(self.env['gt.markdown.publication'])._rule_errors
+        calls=[]
+        def check(record,line):
+            calls.append(line.id)
+            return ['Injected final product integrity failure'] if len(calls)==20 else original(record,line)
+        counts={m:self.env[m].search_count([]) for m in ('gt.markdown.publication','gt.markdown.publication.line','product.pricelist.item')}
+        with patch.object(type(self.env['gt.markdown.publication']),'_rule_errors',check):
+            with self.assertRaises(ValidationError): c.action_publish()
+        self.assertEqual(len(calls),20)
+        self.assertEqual(c.state,'approved')
+        self.assertEqual(counts,{m:self.env[m].search_count([]) for m in counts})
+        self.assertFalse(c.audit_ids.filtered(lambda a:a.event_type=='publication_completed'))
+
     def test_p4_sales_quotation_dates_and_existing_prices(self):
         """P4-T105..111: sale.order uses order date; existing values are retained."""
         self.quant()
