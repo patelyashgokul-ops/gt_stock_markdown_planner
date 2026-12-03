@@ -9,7 +9,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
 from odoo.tools import SQL
 from .campaign import PREFIX, STATES, SUMMARY
-from .calculation import BUCKETS, STATUSES, finite
+from .calculation import BUCKETS, STATUSES, finite, summarize_financial_lines, combine_financial_summaries
 from .scan import BASIS
 
 _logger = logging.getLogger(__name__)
@@ -18,19 +18,10 @@ BUCKET_LABELS = ('0–30 days', '31–60 days', '61–90 days', '91–180 days',
                  '181–365 days', '366+ days', 'Unknown age')
 
 
-def aggregate(rows):
+def aggregate(rows, rounding):
     """Extend the existing financial engine's amounts; never recalculate prices."""
     rows = [r for r in rows if r.get('validation_status') == 'eligible']
-    result = {target: sum(r.get(source, 0) for r in rows) for target, source in SUMMARY.items()}
-    retail, cost, revenue, profit = (result[k] for k in (
-        'total_original_retail_value', 'total_inventory_cost',
-        'total_estimated_clearance_revenue', 'total_estimated_gross_profit'))
-    result.update(original_profit=retail-cost,
-        original_margin=(retail-cost)/retail*100 if retail else 0,
-        proposed_margin=profit/revenue*100 if revenue else 0,
-        profit_reduction=retail-cost-profit)
-    result['margin_reduction'] = result['original_margin']-result['proposed_margin']
-    return result
+    return summarize_financial_lines(rows,rounding)
 
 
 class InventorySnapshot(models.Model):
@@ -120,7 +111,7 @@ class InventoryLine(models.Model):
 
 class CampaignAnalytics(models.Model):
     _inherit = 'gt.markdown.campaign'
-    report_exception_count = fields.Integer(string='Current Proposal / Publication Exceptions', compute='_compute_reporting_exceptions')
+    report_exception_count = fields.Integer(string='Recorded Proposal / Publication Exceptions', compute='_compute_reporting_exceptions')
     report_publication_at = fields.Datetime(compute='_compute_publication_metadata', compute_sudo=False, store=True, index=True)
     report_publisher_id = fields.Many2one('res.users', compute='_compute_publication_metadata', compute_sudo=False, store=True)
 
@@ -157,7 +148,7 @@ class CampaignAnalytics(models.Model):
                  *['line_ids.' + source for source in SUMMARY.values()])
     def _compute_report_financials(self):
         for campaign in self:
-            data = aggregate(campaign._report_rows())
+            data = aggregate(campaign._report_rows(),campaign.currency_rounding)
             for name, value in data.items():
                 campaign['report_' + name] = value
 
@@ -520,7 +511,7 @@ class Dashboard(models.AbstractModel):
         for campaign in campaigns:
             rows_by_campaign[campaign.id] = [r for r in campaign._report_rows() if not categories or r.get('category_id') in categories.ids]
             rows.extend(rows_by_campaign[campaign.id])
-        estimates = aggregate(rows)
+        estimates = combine_financial_summaries(aggregate(rows_by_campaign[c.id],c.currency_rounding) for c in campaigns)
         now = fields.Datetime.now()
         soon = now+timedelta(days=7)
         state_counts = dict.fromkeys(dict(STATES), 0)

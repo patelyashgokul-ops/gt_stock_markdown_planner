@@ -4,7 +4,7 @@ import json
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
 from odoo.tools import SQL, float_compare, float_round
-from .calculation import financial, finite, STATUSES
+from .calculation import financial, finite, STATUSES, SUMMARY, summarize_financial_lines
 from .scan import MONEY, FINANCIAL, BASIS
 
 PREFIX = 'gt_stock_markdown_planner.'
@@ -15,9 +15,6 @@ QUANTITIES = ('eligible_aging_qty', 'total_warehouse_available_qty', 'unknown_ag
 MEASURES = QUANTITIES + ('oldest_estimated_age_days', 'weighted_average_age_days', 'policy_threshold_days',
     'suggested_discount_pct', 'minimum_margin_pct', 'proposed_discount_pct') + MONEY + FINANCIAL
 MEASURES = tuple(dict.fromkeys(MEASURES))
-SUMMARY = {'total_inventory_cost': 'inventory_cost_value', 'total_original_retail_value': 'original_stock_retail_value',
-    'total_estimated_clearance_revenue': 'estimated_clearance_revenue', 'total_estimated_gross_profit': 'estimated_gross_profit',
-    'total_estimated_markdown_value': 'estimated_markdown_value'}
 COMPARE = QUANTITIES + ('estimated_unit_cost', 'original_unit_price', 'policy_id', 'policy_line_id',
     'minimum_margin_pct', 'suggested_discount_pct', 'policy_threshold_days', 'uom_id', 'category_id',
     'currency_rounding', 'source_exception_code', 'source_basis_hash')
@@ -151,12 +148,12 @@ class Campaign(models.Model):
             c.total_product_count, c.eligible_product_count = len(c.line_ids), len(eligible)
             c.blocked_product_count = c.exception_count = len(blocked)
             c.validation_status = 'empty' if not c.line_ids else ('blocked' if blocked else 'eligible')
-            for target, source in SUMMARY.items():
-                c[target] = float_round(sum(eligible.mapped(source)), precision_rounding=c.currency_rounding) if c.currency_rounding else 0
-            retail, revenue, cost = c.total_original_retail_value, c.total_estimated_clearance_revenue, c.total_inventory_cost
-            c.original_weighted_gross_margin_pct = (retail - cost) / retail * 100 if retail else 0
-            c.proposed_weighted_gross_margin_pct = c.total_estimated_gross_profit / revenue * 100 if revenue else 0
-            c.estimated_gross_profit_reduction = float_round(retail - cost - c.total_estimated_gross_profit, precision_rounding=c.currency_rounding) if c.currency_rounding else 0
+            amounts = summarize_financial_lines(eligible,c.currency_rounding)
+            for target in SUMMARY:
+                c[target] = amounts[target]
+            c.original_weighted_gross_margin_pct = amounts['original_margin']
+            c.proposed_weighted_gross_margin_pct = amounts['proposed_margin']
+            c.estimated_gross_profit_reduction = amounts['profit_reduction']
             c.blocked_retail_exposure = sum(blocked.mapped('original_stock_retail_value'))
 
     def _scope(self):

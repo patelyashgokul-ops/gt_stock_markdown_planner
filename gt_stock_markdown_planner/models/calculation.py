@@ -1,7 +1,41 @@
 """Side-effect-free financial and quant-age helpers, reusable by later phases."""
 import math
+from decimal import Decimal
 from datetime import timezone
 from odoo.tools import float_round
+
+SUMMARY = {'total_inventory_cost': 'inventory_cost_value', 'total_original_retail_value': 'original_stock_retail_value',
+    'total_estimated_clearance_revenue': 'estimated_clearance_revenue', 'total_estimated_gross_profit': 'estimated_gross_profit',
+    'total_estimated_markdown_value': 'estimated_markdown_value'}
+
+
+def financial_summary(totals, rounding=None):
+    """Shared ratios. Preserve the approval engine's exact operation order."""
+    retail, cost, revenue, profit = (totals[k] for k in (
+        'total_original_retail_value','total_inventory_cost','total_estimated_clearance_revenue','total_estimated_gross_profit'))
+    original = retail-cost
+    reduction = original-profit
+    result = dict(totals, original_profit=float_round(original,precision_rounding=rounding) if rounding else original,
+        original_margin=original/retail*100 if retail else 0,
+        proposed_margin=profit/revenue*100 if revenue else 0,
+        profit_reduction=float_round(reduction,precision_rounding=rounding) if rounding else reduction)
+    result['margin_reduction']=result['original_margin']-result['proposed_margin']
+    return result
+
+
+def summarize_financial_lines(rows, rounding):
+    """Use the captured campaign increment, including for historical slices."""
+    rows=list(rows)
+    totals={target:float_round(sum(row[source] for row in rows),precision_rounding=rounding) if rounding else 0
+            for target,source in SUMMARY.items()}
+    return financial_summary(totals,rounding)
+
+
+def combine_financial_summaries(summaries):
+    """Sum already rounded campaign planning amounts without binary sum drift."""
+    summaries=list(summaries)
+    totals={key:float(sum((Decimal(str(summary[key])) for summary in summaries),Decimal(0))) for key in SUMMARY}
+    return financial_summary(totals)
 
 STATUSES = [
     ('inventory', 'Inventory Inconsistency'), ('unknown_age', 'Unknown Stock Age'),
