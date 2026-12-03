@@ -367,6 +367,12 @@ class Dashboard(models.AbstractModel):
         for c in candidates:
             live = {l.product_id.id:l for l in c.line_ids}
             found = reasons.setdefault(c.id,set())
+            try:
+                c._validate_scope()
+            except AccessError:
+                unavailable.add(c.id)
+            except (ValidationError, UserError):
+                found.add(_('Campaign company, warehouse, pricelist or responsible planner configuration needs review.'))
             for row in rows_by_campaign[c.id]:
                 if row['validation_status']!='eligible':
                     found.add(_('Saved proposals contain a validation exception.'))
@@ -544,6 +550,7 @@ class Dashboard(models.AbstractModel):
         if snapshot and snapshot.analysis_at:
             lines = snapshot.line_ids
             inventory = dict(id=snapshot.id, analysis_at=fields.Datetime.to_string(snapshot.analysis_at),
+                variant_count=len(lines),
                 stale=bool(snapshot.failed_at or now-snapshot.analysis_at > timedelta(hours=24)),
                 failure=snapshot.failure_message, minimum_age_days=snapshot.minimum_age_days,
                 calculation_basis=snapshot.calculation_basis,
