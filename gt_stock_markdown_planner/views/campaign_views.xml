@@ -8,13 +8,13 @@
 </field></record>
 <record id="campaign_form" model="ir.ui.view"><field name="name">markdown.campaign.form</field><field name="model">gt.markdown.campaign</field><field name="arch" type="xml">
  <form delete="0" duplicate="0"><header>
-  <button name="action_submit" type="object" string="Submit for Approval" class="btn-primary" groups="group_markdown_planner" invisible="state != 'draft'"/>
-  <button name="action_approve" type="object" string="Approve" class="btn-primary" groups="group_markdown_approver" invisible="not can_review"/>
-  <button name="action_reject" type="object" string="Reject" groups="group_markdown_approver" invisible="not can_review"/>
-  <button name="action_withdraw_submission" type="object" string="Withdraw Submission" groups="group_markdown_planner" invisible="state != 'submitted'"/>
-  <button name="action_reset_to_draft" type="object" string="Return to Draft" groups="group_markdown_planner,group_markdown_approver" invisible="state not in ('submitted','rejected')"/>
-  <button name="action_withdraw_approval" type="object" string="Withdraw Approval" groups="group_markdown_approver" invisible="state != 'approved'"/>
-  <button name="action_cancel" type="object" string="Cancel" groups="group_markdown_planner,group_markdown_approver" invisible="state not in ('draft','submitted','approved','rejected')"/>
+  <button name="action_submit" type="object" string="Submit for Approval" class="btn-primary" groups="gt_stock_markdown_planner.group_markdown_planner" invisible="state != 'draft'"/>
+  <button name="action_approve" type="object" string="Approve" class="btn-primary" groups="gt_stock_markdown_planner.group_markdown_approver" invisible="not can_review"/>
+  <button name="action_reject" type="object" string="Reject" groups="gt_stock_markdown_planner.group_markdown_approver" invisible="not can_review"/>
+  <button name="action_withdraw_submission" type="object" string="Withdraw Submission" groups="gt_stock_markdown_planner.group_markdown_planner" invisible="state != 'submitted'"/>
+  <button name="action_reset_to_draft" type="object" string="Return to Draft" groups="gt_stock_markdown_planner.group_markdown_planner,gt_stock_markdown_planner.group_markdown_approver" invisible="state not in ('submitted','rejected')"/>
+  <button name="action_withdraw_approval" type="object" string="Withdraw Approval" groups="gt_stock_markdown_planner.group_markdown_approver" invisible="state != 'approved'"/>
+  <button name="action_cancel" type="object" string="Cancel" groups="gt_stock_markdown_planner.group_markdown_planner,gt_stock_markdown_planner.group_markdown_approver" invisible="state not in ('draft','submitted','approved','rejected')"/>
   <field name="state" widget="statusbar" statusbar_visible="draft,submitted,approved,rejected,cancelled"/>
  </header><sheet>
   <field name="can_review" invisible="1"/><field name="currency_id" invisible="1"/><field name="active" invisible="1"/>
@@ -28,9 +28,9 @@
    <group><field name="total_estimated_markdown_value"/><field name="original_weighted_gross_margin_pct"/><field name="proposed_weighted_gross_margin_pct"/><field name="estimated_gross_profit_reduction"/></group></group>
   <notebook>
    <page string="Markdown Products">
-    <button name="action_add_aging_products" type="object" string="Add Aging Products" groups="group_markdown_planner" invisible="state != 'draft'"/>
-    <button name="action_refresh_calculations" type="object" string="Refresh Calculations" groups="group_markdown_planner" invisible="state != 'draft'"/>
-    <button name="action_reset_suggestions" type="object" string="Refresh and Reset Discounts to Suggestions" groups="group_markdown_planner" invisible="state != 'draft'" confirm="Replace manual discounts with current policy suggestions?"/>
+    <button name="action_add_aging_products" type="object" string="Add Aging Products" groups="gt_stock_markdown_planner.group_markdown_planner" invisible="state != 'draft'"/>
+    <button name="action_refresh_calculations" type="object" string="Refresh Calculations" groups="gt_stock_markdown_planner.group_markdown_planner" invisible="state != 'draft'"/>
+    <button name="action_reset_suggestions" type="object" string="Refresh and Reset Discounts to Suggestions" groups="gt_stock_markdown_planner.group_markdown_planner" invisible="state != 'draft'" confirm="Replace manual discounts with current policy suggestions?"/>
     <field name="line_ids" readonly="state != 'draft'"><list create="0" delete="0" open_form_view="1" decoration-warning="manual_discount" decoration-danger="validation_status != 'eligible'">
      <field name="product_id"/><field name="product_name_snapshot" optional="hide"/><field name="eligible_aging_qty"/><field name="uom_id"/><field name="weighted_average_age_days"/>
      <field name="original_unit_price"/><field name="estimated_unit_cost"/><field name="suggested_discount_pct"/><field name="proposed_discount_pct"/>
@@ -68,18 +68,18 @@
 </search></field></record>
 <record id="action_campaigns" model="ir.actions.act_window"><field name="name">Markdown Campaigns</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field></record>
 <record id="validation_form" model="ir.ui.view"><field name="name">markdown.validation.form</field><field name="model">gt.markdown.validation.wizard</field><field name="arch" type="xml"><form create="0" edit="0"><group><field name="campaign_id"/><field name="report" nolabel="1"/></group><footer><button string="Close" special="cancel"/></footer></form></field></record>
-<record id="campaign_form_validation" model="ir.ui.view"><field name="name">markdown.campaign.current.validation</field><field name="model">gt.markdown.campaign</field><field name="inherit_id" ref="campaign_form"/><field name="arch" type="xml"><xpath expr="//notebook/page[3]" position="inside"><button name="action_validate_current" type="object" string="Validate Current Data / Show Changes" groups="group_markdown_planner,group_markdown_approver"/></xpath></field></record>
+<record id="campaign_form_validation" model="ir.ui.view"><field name="name">markdown.campaign.current.validation</field><field name="model">gt.markdown.campaign</field><field name="inherit_id" ref="campaign_form"/><field name="arch" type="xml"><xpath expr="//notebook/page[3]" position="inside"><button name="action_validate_current" type="object" string="Validate Current Data / Show Changes" groups="gt_stock_markdown_planner.group_markdown_planner,gt_stock_markdown_planner.group_markdown_approver"/></xpath></field></record>
 <record id="campaign_line_form_controls" model="ir.ui.view"><field name="name">markdown.campaign.line.controls</field><field name="model">gt.markdown.campaign.line</field><field name="inherit_id" ref="campaign_line_form"/><field name="arch" type="xml">
- <xpath expr="//sheet" position="before"><header><button name="action_remove_product" type="object" string="Remove Product" groups="group_markdown_planner" invisible="campaign_state != 'draft'" confirm="Remove this proposal from the Draft campaign?"/><field name="campaign_state" invisible="1"/></header></xpath>
+ <xpath expr="//sheet" position="before"><header><button name="action_remove_product" type="object" string="Remove Product" groups="gt_stock_markdown_planner.group_markdown_planner" invisible="campaign_state != 'draft'" confirm="Remove this proposal from the Draft campaign?"/><field name="campaign_state" invisible="1"/></header></xpath>
  <xpath expr="//field[@name='proposed_discount_pct']" position="attributes"><attribute name="readonly">campaign_state != 'draft'</attribute></xpath>
  <xpath expr="//field[@name='planner_notes']" position="attributes"><attribute name="readonly">campaign_state != 'draft'</attribute></xpath>
 </field></record>
 <record id="action_pending" model="ir.actions.act_window"><field name="name">Pending Approvals</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field><field name="domain">[('can_review','=',True)]</field></record>
 <record id="action_approved" model="ir.actions.act_window"><field name="name">Approved Campaigns</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field><field name="domain">[('state','=','approved')]</field></record>
 <record id="action_rejected" model="ir.actions.act_window"><field name="name">Rejected Campaigns</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field><field name="domain">[('state','=','rejected')]</field></record>
-<menuitem id="menu_campaigns" name="Markdown Campaigns" parent="menu_operations" action="action_campaigns" groups="group_markdown_viewer"/>
-<menuitem id="menu_reviews" name="Reviews" parent="menu_markdown" sequence="20" groups="group_markdown_viewer"/>
-<menuitem id="menu_pending" name="Pending Approvals" parent="menu_reviews" action="action_pending" groups="group_markdown_approver"/>
+<menuitem id="menu_campaigns" name="Markdown Campaigns" parent="menu_operations" action="action_campaigns" groups="gt_stock_markdown_planner.group_markdown_viewer"/>
+<menuitem id="menu_reviews" name="Reviews" parent="menu_markdown" sequence="20" groups="gt_stock_markdown_planner.group_markdown_viewer"/>
+<menuitem id="menu_pending" name="Pending Approvals" parent="menu_reviews" action="action_pending" groups="gt_stock_markdown_planner.group_markdown_approver"/>
 <menuitem id="menu_approved" name="Approved Campaigns" parent="menu_reviews" action="action_approved"/>
 <menuitem id="menu_rejected" name="Rejected Campaigns" parent="menu_reviews" action="action_rejected"/>
 <record id="menu_operations" model="ir.ui.menu"><field name="group_ids" eval="[(6,0,[ref('group_markdown_viewer')])]"/></record>

@@ -56,7 +56,7 @@
  <filter name="category" string="Product Category" context="{'group_by':'category_id'}"/>
  </search></field></record>
 <record id="action_scan" model="ir.actions.act_window"><field name="name">Scan Aging Stock</field><field name="res_model">gt.markdown.scan.wizard</field><field name="view_mode">form</field></record>
-<menuitem id="menu_operations" name="Operations" parent="menu_markdown" sequence="10" groups="group_markdown_planner"/>
-<menuitem id="menu_scan" name="Scan Aging Stock" parent="menu_operations" action="action_scan" groups="group_markdown_planner"/>
+<menuitem id="menu_operations" name="Operations" parent="menu_markdown" sequence="10" groups="gt_stock_markdown_planner.group_markdown_planner"/>
+<menuitem id="menu_scan" name="Scan Aging Stock" parent="menu_operations" action="action_scan" groups="gt_stock_markdown_planner.group_markdown_planner"/>
 </odoo>
 

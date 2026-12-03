@@ -231,6 +231,18 @@ class TestCampaign(MarkdownCase):
         c.with_user(self.admin).action_submit()
         with self.assertRaises(AccessError):
             c.with_user(self.admin).action_approve()
+        c.with_user(self.approver).action_reset_to_draft('Test distinct responsible identity')
+        w = self.env['gt.markdown.scan.wizard'].with_user(self.admin).create(dict(company_id=self.company.id,
+            warehouse_id=self.warehouse.id, pricelist_id=self.pricelist.id, product_ids=[Command.set(self.product.ids)]))
+        w.action_scan()
+        w.action_select_eligible()
+        independent_roles = self.env['gt.markdown.campaign'].with_user(self.admin).browse(w.action_create_campaign()['res_id'])
+        independent_roles.write(dict(self.dates(), planner_id=self.planner.id))
+        independent_roles.action_submit()
+        self.assertNotEqual(independent_roles.creator_id, self.planner)
+        self.assertNotEqual(independent_roles.submitted_by_id, self.planner)
+        with self.assertRaises(AccessError):
+            independent_roles.with_user(self.planner).action_approve()
 
     def test_material_changes_block_approval(self):
         """P3-T41..47: changed authoritative inputs never mutate submitted evidence."""
@@ -474,6 +486,11 @@ class TestCampaign(MarkdownCase):
             self.assertFalse(model._read_group([('id', 'in', rec.ids)], ['company_id']))
         with self.assertRaises(AccessError):
             c.with_user(isolated).with_context(allowed_company_ids=self.company.ids).action_approve()
+        attachment = self.env['ir.attachment'].create({'name': 'P3 financial evidence', 'type': 'binary',
+            'raw': b'Private proposal', 'res_model': c._name, 'res_id': c.id})
+        for record in (attachment, c.message_ids):
+            with self.assertRaises(AccessError):
+                record.with_user(isolated).with_context(allowed_company_ids=self.other.ids).read()
         # Legitimate company-B operation remains independent of A's overlapping campaign.
         isolated.group_ids = [Command.link(self.env.ref('gt_stock_markdown_planner.group_markdown_planner').id)]
         self.quant(location=self.warehouse2.lot_stock_id)

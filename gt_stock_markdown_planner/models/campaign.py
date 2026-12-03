@@ -257,7 +257,8 @@ class Campaign(models.Model):
             'company_id': self.company_id.id, 'warehouse_id': self.warehouse_id.id, 'pricelist_id': self.pricelist_id.id,
             'minimum_age_days': self.minimum_age_days, 'minimum_available_qty': self.minimum_available_qty,
             'product_ids': [(6, 0, self.line_ids.product_id.ids)]})
-        return {v['product_id']: v for v in w._calculate_results(fields.Datetime.now())}
+        timestamp = fields.Datetime.now()
+        return {v['product_id']: dict(v, scan_timestamp=timestamp) for v in w._calculate_results(timestamp)}
 
     def _revalidate(self):
         self._dates()
@@ -318,7 +319,7 @@ class Campaign(models.Model):
                 l._set(l._values(data))
                 if changes or reset_suggestions:
                     self._audit('calculations_refreshed', product=l.product_id, before=before, after=l._payload())
-            self._set({'last_validation_date': fields.Datetime.now()})
+            self._set({'last_validation_date': fields.Datetime.now(), 'scan_timestamp': fields.Datetime.now()})
         return True
 
     def action_reset_suggestions(self):
@@ -650,6 +651,10 @@ class CampaignLine(models.Model):
                 different = (old or False) != new
             if different:
                 changes.append('%s: previous %s; current %s' % (key, old, new))
+                if key == 'source_basis_hash':
+                    for age_key in ('weighted_average_age_days', 'oldest_estimated_age_days'):
+                        if self[age_key] != current.get(age_key):
+                            changes.append('%s: previous %s; current %s' % (age_key, self[age_key], current.get(age_key)))
         # Normal elapsed aging is allowed; a changed rule/quantity is material, timestamp alone is not.
         return changes
 
