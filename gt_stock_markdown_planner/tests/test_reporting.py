@@ -486,3 +486,15 @@ class TestReporting(TestCampaign):
         (Path(__file__).resolve().parents[1]/'.test/phase5-uom.json').write_text(json.dumps(dict(
             available_quantities=[dict(product=l.product_id.id,quantity=l.total_warehouse_available_qty,uom=l.uom_id.name) for l in lines],
             monetary_cost=inventory['aging_cost'],quantity_grand_total_exposed=False),indent=2))
+
+    def test_p5_company_currency_cannot_relabel_saved_analysis(self):
+        """A live company-currency edit must never relabel an older inventory value."""
+        self.quant()
+        self.service().refresh_inventory(self.filters())
+        original = self.company.currency_id
+        alternative = self.env.ref('base.EUR') if original!=self.env.ref('base.EUR') else self.env.ref('base.USD')
+        with self.assertRaises(UserError): self.company.currency_id=alternative
+        self.assertEqual(self.company.currency_id,original)
+        # New companies without reporting evidence can still be configured normally.
+        self.other.currency_id=alternative
+        self.assertEqual(self.other.currency_id,alternative)

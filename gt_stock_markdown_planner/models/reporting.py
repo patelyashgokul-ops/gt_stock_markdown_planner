@@ -229,6 +229,26 @@ class PublicationIntegrityReport(models.Model):
             publication.report_observed_rule_count = len(publication.publication_line_ids.generated_pricelist_item_id)
 
 
+class ReportingCompanyCurrency(models.Model):
+    _inherit = 'res.company'
+
+    def write(self, values):
+        if values.get('currency_id'):
+            changed = self.filtered(lambda c: c.currency_id.id != values['currency_id'])
+            if changed:
+                changed.check_access('write')
+                # Only existence in our own cache table is inspected, after native
+                # company write authorization. No costs or counts are disclosed.
+                # The table may not exist yet during a fresh registry setup.
+                self.env.cr.execute("SELECT to_regclass('gt_markdown_inventory_snapshot')")
+                if self.env.cr.fetchone()[0]:
+                    self.env['gt.markdown.inventory.snapshot'].flush_model(['company_id'])
+                    self.env.cr.execute(SQL('SELECT 1 FROM gt_markdown_inventory_snapshot WHERE company_id IN %s LIMIT 1', tuple(changed.ids)))
+                    if self.env.cr.fetchone():
+                        raise UserError(_('Company currency cannot change while saved markdown inventory analyses exist. Keep the reporting currency stable; ask your administrator to review analysis retention before reconfiguring currency.'))
+        return super().write(values)
+
+
 class Dashboard(models.AbstractModel):
     _name = 'gt.markdown.dashboard'
     _description = 'Authorized Stock Markdown Reporting Service'
