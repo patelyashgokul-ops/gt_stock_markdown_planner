@@ -37,7 +37,7 @@ export class MarkdownDashboard extends Component {
             await this.load();
         } catch {
             if (sequence === this.sequence) {
-                this.state.error = "Reporting is unavailable. Check your role and company access, then retry.";
+                this.state.error = _t("Reporting is unavailable. Check your role and company access, then retry.");
                 this.state.loading = false;
             }
         }
@@ -54,12 +54,12 @@ export class MarkdownDashboard extends Component {
             if (sequence !== this.sequence) { return; }
             this.state.data = data;
             if (refresh) {
-                this.notification.add(data.inventory_failure || "Inventory analysis refreshed.",
+                this.notification.add(data.inventory_failure || _t("Inventory analysis refreshed."),
                     { type: data.inventory_failure ? "warning" : "success" });
             }
         } catch {
             if (sequence === this.sequence) {
-                this.state.error = "Unable to load this scope. Retained information is stale. Check filters and access, then retry.";
+                this.state.error = _t("Unable to load this scope. Retained information is stale. Check filters and access, then retry.");
             }
         } finally {
             if (sequence === this.sequence) {
@@ -94,7 +94,7 @@ export class MarkdownDashboard extends Component {
             action.views ||= [[false, "list"], [false, "form"]];
             await this.action.doAction(action);
         } catch {
-            this.notification.add("These records are unavailable. Check your company and reporting access.", { type: "warning" });
+            this.notification.add(_t("These records are unavailable. Check your company and reporting access."), { type: "warning" });
         }
     }
     openCampaign(id) {
