@@ -461,3 +461,22 @@ class TestReporting(TestCampaign):
                 counts=counts,starting=data['queues']['starting']['count'],expiring=data['queues']['expiring']['count'],
                 unpublished=data['queues']['unpublished']['count'],inventory_cost=inventory['aging_cost'],
                 native_effective_mismatches=data['mismatch_count']),indent=2))
+
+    def test_p5_incompatible_units_remain_separate(self):
+        """P5-T24: two independent native UoM roots; costs can sum, quantities cannot."""
+        self.quant()
+        metre = self.env['uom.uom'].create({'name':'Reporting metres'})
+        textile = self.env['product.product'].create(dict(name='Textile in metres',is_storable=True,
+            uom_id=metre.id,list_price=20,standard_price=10,taxes_id=[Command.clear()]))
+        self.quant(product=textile,qty=5)
+        inventory = self.service().refresh_inventory(self.filters())['inventory']
+        self.assertEqual(inventory['aging_cost'],4850)
+        lines = self.env['gt.markdown.inventory.line'].search([('snapshot_id','=',inventory['id'])])
+        self.assertEqual(len(lines.uom_id),2)
+        self.assertFalse(any('qty' in key or 'quantity' in key for key in inventory))
+        groups = self.env['gt.markdown.inventory.bucket'].with_user(self.viewer)._read_group(
+            [('snapshot_id','=',inventory['id'])],['uom_id'],['__count'])
+        self.assertEqual({uom.id:count for uom,count in groups},{self.product.uom_id.id:1,metre.id:1})
+        (Path(__file__).resolve().parents[1]/'.test/phase5-uom.json').write_text(json.dumps(dict(
+            available_quantities=[dict(product=l.product_id.id,quantity=l.total_warehouse_available_qty,uom=l.uom_id.name) for l in lines],
+            monetary_cost=inventory['aging_cost'],quantity_grand_total_exposed=False),indent=2))
