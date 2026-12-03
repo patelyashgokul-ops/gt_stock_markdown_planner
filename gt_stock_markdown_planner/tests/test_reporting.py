@@ -118,6 +118,29 @@ class TestReporting(TestCampaign):
             self.assertAlmostEqual(c['report_'+key], value, places=6)
         self.assertEqual(inv['aging_cost'], 7300)
         self.assertEqual(inv['eligible_cost'], 7300)
+        category_filters = self.filters(category_id=self.root.id)
+        category_data = service.refresh_inventory(category_filters)
+        self.assertEqual(category_data['inventory']['aging_cost'],4800)
+        self.assertEqual(category_data['estimates']['total_estimated_clearance_revenue'],6400)
+        action = service.drilldown(category_filters,'campaigns')
+        details = self.env[action['res_model']].search(action['domain'])
+        self.assertEqual(details.product_id,self.product)
+        self.assertEqual(sum(details.mapped('estimated_clearance_revenue')),6400)
+        alternative = self.env['product.pricelist'].create(dict(name='Alternative reporting list',company_id=self.company.id,
+            currency_id=self.company.currency_id.id))
+        alternative_filters = self.filters()
+        alternative_filters['pricelist_id'] = alternative.id
+        alternative_data = service.refresh_inventory(alternative_filters)
+        self.assertEqual(alternative_data['campaign_count'],0)
+        self.assertEqual(alternative_data['inventory']['aging_cost'],7300)
+        extra_warehouse = self.env['stock.warehouse'].create(dict(name='Reporting second scope',code='T5W',company_id=self.company.id))
+        self.quant(product=self.product,location=extra_warehouse.lot_stock_id,qty=5)
+        warehouse_filters = self.filters()
+        warehouse_filters['warehouse_id'] = extra_warehouse.id
+        warehouse_data = service.refresh_inventory(warehouse_filters)
+        self.assertEqual(warehouse_data['campaign_count'],0)
+        self.assertEqual(warehouse_data['inventory']['aging_cost'],300)
+        self.assertEqual(service.get_dashboard(self.filters())['inventory']['aging_cost'],7300)
         self.product.standard_price = 70
         q.quantity = 40
         refreshed = service.refresh_inventory(self.filters())['inventory']
