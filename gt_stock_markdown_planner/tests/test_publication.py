@@ -187,6 +187,93 @@ class TestPublication(TestCampaign):
         for action,args in [('action_publish',[]),('action_cancel_published',['Unauthorized company cancellation']),('action_check_publication_integrity',[])]:
             with self.assertRaises(AccessError): getattr(c.with_user(isolated).with_context(allowed_company_ids=self.company.ids),action)(*args)
 
+    def test_p4_variant_extras_and_uom_conversion(self):
+        """P4-T19,27,109: variant absolute prices include approved extras and UoM conversion."""
+        attribute=self.env['product.attribute'].create({'name':'P4 size'})
+        values=self.env['product.attribute.value'].create([{'name':s,'attribute_id':attribute.id} for s in ['Small','Large']])
+        template=self.env['product.template'].create({'name':'P4 extra variant jacket','is_storable':True,'list_price':100,'taxes_id':[Command.clear()],
+            'attribute_line_ids':[Command.create({'attribute_id':attribute.id,'value_ids':[Command.set(values.ids)]})]})
+        target,other=template.product_variant_ids
+        target.product_template_attribute_value_ids.price_extra=10
+        target.standard_price=60
+        self.quant(product=target)
+        c=self.campaign(product_ids=[Command.set(target.ids)])
+        c.action_submit()
+        c=c.with_user(self.approver)
+        c.action_approve()
+        c.action_publish()
+        self.assertEqual(c.line_ids.original_unit_price,110)
+        self.assertEqual(c.line_ids.proposed_unit_price,88)
+        self.assertEqual(c.pricelist_id._get_product_price(other,1,date=c.date_start),100)
+        pack=self.env['uom.uom'].create({'name':'P4 Pack six','relative_uom_id':target.uom_id.id,'relative_factor':6})
+        self.assertEqual(c.pricelist_id._get_product_price(target,1,uom=pack,date=c.date_start),528)
+        c.publication_ids._verify_native()
+
+    def test_p4_second_company_cost_and_cron(self):
+        """P4-T44,103,104: shared variant has independent costs, offers and cron scope."""
+        self.quant()
+        a=self.published()
+        self.quant(location=self.warehouse2.lot_stock_id)
+        self.product.with_company(self.other).standard_price=45
+        self.policy(company_id=self.other.id,line_ids=[Command.create(self.rule_values(discount=20,margin=25))])
+        self.approver.company_ids=[Command.link(self.other.id)]
+        w,lines=self.scan(company_id=self.other.id,warehouse_id=self.warehouse2.id,pricelist_id=self.pricelist2.id)
+        w.action_select_eligible()
+        b=self.env['gt.markdown.campaign'].with_user(self.planner).with_context(allowed_company_ids=self.other.ids).browse(w.action_create_campaign()['res_id'])
+        b.write(self.dates())
+        self.assertEqual(b.line_ids.estimated_unit_cost,45)
+        b.action_submit()
+        b=b.with_user(self.approver)
+        b.action_approve()
+        b.action_publish()
+        self.assertEqual(b.publication_ids.publication_line_ids.approved_unit_cost,45)
+        self.assertEqual(a.publication_ids.publication_line_ids.approved_unit_cost,60)
+        with patch('odoo.fields.Datetime.now',return_value=max(a.date_start,b.date_start)):
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+        self.assertEqual(a.state,'active')
+        self.assertEqual(b.state,'active')
+        self.assertEqual(b.publication_ids.publication_line_ids.current_unit_cost,45)
+        a.action_cancel_published('Cancel company A offer independently')
+        self.assertTrue(b.publication_ids.publication_line_ids.generated_pricelist_item_id)
+
+    def test_p4_cancel_atomic_and_active(self):
+        """P4-T60,69: audit failure rolls back exact removal and lifecycle metadata."""
+        self.quant()
+        c=self.published()
+        with patch('odoo.fields.Datetime.now',return_value=c.date_start):
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+        with patch.object(type(c),'_audit',side_effect=ValidationError('Injected cancellation audit failure')):
+            with self.assertRaises(ValidationError): c.action_cancel_published('Manager requested cancellation')
+        self.assertEqual(c.state,'active')
+        self.assertTrue(c.publication_ids.publication_line_ids.generated_pricelist_item_id)
+        self.assertFalse(c.publication_ids.cancelled_at)
+        c.action_cancel_published('Manager requested cancellation')
+        self.assertEqual(c.state,'cancelled')
+
+    def test_p4_nonapproved_states_and_bad_configuration(self):
+        """P4-T02..06,10,16,17: reject every non-approved state and unsupported basis."""
+        self.quant()
+        c=self.campaign()
+        with self.assertRaises(ValidationError): c.with_user(self.approver).action_publish()
+        c.action_submit()
+        with self.assertRaises(ValidationError): c.with_user(self.approver).action_publish()
+        c.with_user(self.approver).action_reject('Pricing proposal requires revision')
+        with self.assertRaises(ValidationError): c.with_user(self.approver).action_publish()
+        c.action_reset_to_draft('Revise pricing proposal')
+        c.action_submit()
+        c=c.with_user(self.approver)
+        c.action_approve()
+        foreign=self.env['res.currency'].with_context(active_test=False).search([('id','!=',self.company.currency_id.id)],limit=1)
+        old=self.pricelist.currency_id
+        self.pricelist.currency_id=foreign
+        with self.assertRaises(ValidationError): c.action_publish()
+        self.pricelist.currency_id=old
+        self.company.account_price_include='tax_included'
+        with self.assertRaises(ValidationError): c.action_publish()
+        self.company.account_price_include='tax_excluded'
+        c.action_cancel('Unpublished campaign cancellation')
+        with self.assertRaises(ValidationError): c.action_publish()
+
     def test_p4_uninstall_hook_exact_owned_rules(self):
         """P4-T119: supported uninstall hook removes exact ownership only."""
         from ..hooks import uninstall_hook

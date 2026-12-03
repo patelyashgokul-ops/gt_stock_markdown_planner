@@ -1,4 +1,5 @@
 """Native rule ownership and serialization. No client context grants authority."""
+from datetime import timezone
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import SQL
@@ -6,6 +7,7 @@ from odoo.tools import SQL
 
 def overlaps(a, b, c, d):
     # Native _get_applicable_rules_domain uses <= start and >= end (both inclusive).
+    a, b, c, d = [v.astimezone(timezone.utc).replace(tzinfo=None) if v and v.tzinfo else v for v in (a, b, c, d)]
     return (not b or not c or c <= b) and (not d or not a or a <= d)
 
 
