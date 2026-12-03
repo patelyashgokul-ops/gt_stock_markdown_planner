@@ -52,6 +52,14 @@ class InventorySnapshot(models.Model):
     line_ids = fields.One2many('gt.markdown.inventory.line', 'snapshot_id')
     _scope_unique = models.Constraint('UNIQUE(scope_key)', 'One latest result per analysis scope.')
 
+    @api.depends('warehouse_id','pricelist_id','category_id','minimum_age_days','analysis_at')
+    def _compute_display_name(self):
+        for snapshot in self:
+            snapshot.display_name=_('%(warehouse)s / %(pricelist)s / %(age)s+ days / %(category)s / %(date)s UTC',
+                warehouse=snapshot.warehouse_id.display_name,pricelist=snapshot.pricelist_id.display_name,
+                age=snapshot.minimum_age_days,category=snapshot.category_id.display_name or _('All categories'),
+                date=fields.Datetime.to_string(snapshot.analysis_at) or _('Not analyzed'))
+
     @api.model_create_multi
     def create(self, values):
         raise AccessError(_('Use Refresh Inventory Analysis to generate reporting data.'))
@@ -87,13 +95,14 @@ class InventoryLine(models.Model):
     result_status = fields.Selection(STATUSES, index=True)
     exception_code = fields.Char()
     exception_message = fields.Text()
+    source_basis_hash = fields.Char(readonly=True)
     valid_cost = fields.Boolean()
     for name in ('total_warehouse_available_qty', 'reserved_qty', 'eligible_aging_qty', 'unknown_age_qty',
                  'oldest_estimated_age_days', 'weighted_average_age_days', 'estimated_unit_cost',
                  'suggested_discount_pct', 'minimum_margin_pct'):
         locals()[name] = fields.Float(aggregator=False)
     for name in ('available_cost_value', 'aging_cost_value', 'eligible_cost_value'):
-        locals()[name] = fields.Monetary()
+        locals()[name] = fields.Monetary(aggregator=False)
     for name in BUCKETS:
         locals()['bucket_' + name + '_qty'] = fields.Float(aggregator=False)
     del name
@@ -349,9 +358,9 @@ class Dashboard(models.AbstractModel):
                                          ('categ_id.company_id','in',[False,self.env.company.id])])
         try:
             products.read(['standard_price','list_price','active','sale_ok','is_storable','categ_id','uom_id'])
-            normal = products._price_compute('list_price',company=self.env.company,
+            normal = products.filtered(lambda p: finite(p.list_price))._price_compute('list_price',company=self.env.company,
                                             currency=self.env.company.currency_id,date=now)
-        except AccessError:
+        except (AccessError, ValueError, OverflowError, UserError):
             return dict(ids=sorted(reasons), records=[], unavailable=len(candidates))
         by_product = {p.id:p for p in products}
         stock = {l.product_id.id:l for l in snapshot.line_ids} if snapshot and snapshot.analysis_at else {}
@@ -376,13 +385,24 @@ class Dashboard(models.AbstractModel):
                     continue
                 if not product.active or not product.sale_ok or not product.is_storable:
                     found.add(_('A product is no longer available for this proposal.'))
-                current = dict(row,estimated_unit_cost=product.standard_price,
-                    original_unit_price=normal[product.id],uom_id=product.uom_id.id)
+                current = dict(row,uom_id=product.uom_id.id)
+                if finite(product.standard_price) and product.standard_price>0:
+                    current['estimated_unit_cost']=product.standard_price
+                else:
+                    found.add(_('Current estimated product cost is missing or invalid.'))
+                if finite(normal.get(product.id)) and normal[product.id]>0:
+                    current['original_unit_price']=normal[product.id]
+                else:
+                    found.add(_('Current catalog price is missing or invalid.'))
                 age = row['weighted_average_age_days']+max(0,(now-c.scan_timestamp).total_seconds()/86400) if c.scan_timestamp else row['weighted_average_age_days']
                 line = stock.get(product.id)
                 matches = fresh and snapshot.warehouse_id==c.warehouse_id and snapshot.pricelist_id==c.pricelist_id and snapshot.minimum_age_days==c.minimum_age_days
                 if matches and line and snapshot.analysis_at >= (row.get('calculation_timestamp') and fields.Datetime.to_datetime(row['calculation_timestamp']) or now):
                     current.update({key:line[key] for key in ('eligible_aging_qty','total_warehouse_available_qty','unknown_age_qty')})
+                    if line.source_basis_hash:
+                        current.update(source_basis_hash=line.source_basis_hash,
+                            weighted_average_age_days=line.weighted_average_age_days,
+                            oldest_estimated_age_days=line.oldest_estimated_age_days)
                     age=line.weighted_average_age_days+max(0,(now-snapshot.analysis_at).total_seconds()/86400)
                     if 'pricing' in (line.exception_code or '').split(','):
                         found.add(_('The latest stock analysis reports an unsupported pricing configuration.'))
@@ -543,7 +563,7 @@ class Dashboard(models.AbstractModel):
                 blocked_count=len(lines.filtered(lambda l: l.result_status not in ('eligible', 'no_markdown'))),
                 unknown_count=len(lines.filtered(lambda l: l.unknown_age_qty > 0)),
                 cost_exceptions=len(lines.filtered(lambda l: not l.valid_cost)),
-                quantity_exceptions=len(lines.filtered(lambda l: 'inventory' in (l.exception_code or '').split(','))),
+                stock_exceptions=len(lines.filtered(lambda l: 'inventory' in (l.exception_code or '').split(','))),
                 buckets=[dict(key=b, label=label, value=sum(l['bucket_'+b+'_qty']*l.estimated_unit_cost for l in lines if l.valid_cost))
                          for b, label in zip(BUCKETS, BUCKET_LABELS)])
         mismatches = []
