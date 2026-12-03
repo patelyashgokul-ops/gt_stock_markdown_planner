@@ -424,7 +424,8 @@ class TestCampaign(MarkdownCase):
         self.assertEqual(c.workflow_activity_ids, activity)
         unrelated = c.sudo().with_context({}).activity_schedule('mail.mail_activity_data_todo', user_id=self.approver.id, summary='Unrelated follow-up')
         c.with_user(self.approver).action_approve()
-        self.assertFalse(activity.exists())
+        self.assertFalse(activity.active)
+        self.assertTrue(activity.date_done)
         self.assertTrue(unrelated.exists())
         c.with_user(self.approver).action_cancel('Campaign no longer needed')
         self.assertFalse(c.workflow_activity_ids)
@@ -516,6 +517,30 @@ class TestCampaign(MarkdownCase):
                 ('gt.markdown.reason.wizard', 'reason_form', 'form')]:
                 self.assertTrue(self.env[model].with_user(user).get_view(self.env.ref('gt_stock_markdown_planner.' + xmlid).id, kind)['arch'])
         self.assertTrue(self.env.ref('gt_stock_markdown_planner.menu_pending'))
+
+    def test_distinct_variants_and_current_change_report(self):
+        """P3-T09 and age evidence: separate variants allowed; report never rewrites approval."""
+        attribute = self.env['product.attribute'].create({'name': 'P3 Size'})
+        values = self.env['product.attribute.value'].create([{'name': size, 'attribute_id': attribute.id} for size in ('S', 'L')])
+        template = self.env['product.template'].create({'name': 'P3 Variant Garment', 'is_storable': True,
+            'list_price': 100, 'standard_price': 60, 'taxes_id': [Command.clear()],
+            'attribute_line_ids': [Command.create({'attribute_id': attribute.id, 'value_ids': [Command.set(values.ids)]})]})
+        quants = self.env['stock.quant']
+        for p in template.product_variant_ids:
+            p.standard_price = 60
+            quants |= self.quant(product=p)
+        c = self.campaign(product_ids=[Command.set(template.product_variant_ids.ids)])
+        self.assertEqual(len(c.line_ids), 2)
+        c.action_submit()
+        c.with_user(self.approver).action_approve()
+        old = c.approval_snapshot_id.payload
+        quants.in_date = fields.Datetime.now() - timedelta(days=120)
+        result = c.with_user(self.approver).action_validate_current()
+        report = self.env['gt.markdown.validation.wizard'].with_user(self.approver).browse(result['res_id'])
+        self.assertIn('previous', report.report)
+        self.assertEqual(c.approval_snapshot_id.payload, old)
+        with self.assertRaises(ValidationError):
+            c.with_user(self.approver)._publication_candidate()
 
     def test_integrated_approval_revision_no_business_mutation(self):
         """P3-T39,T68..70,T105..110,T114: Phase 1 -> 2 -> 3 -> stale -> revision."""

@@ -5,9 +5,12 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 import psycopg2
 from odoo import api, fields, Command, SUPERUSER_ID
 from odoo.tests import TransactionCase, tagged
+from odoo.tests.common import DummyRLock
+from odoo.orm.registry import Registry
 from odoo.exceptions import UserError, ValidationError
 
 
@@ -75,7 +78,9 @@ class TestCampaignConcurrency(TransactionCase):
                 except (UserError, ValidationError) as error:
                     return {'result': 'blocked', 'action': action, 'retries': retries, 'reason': str(error)}
             raise AssertionError('Serialization retry budget exhausted')
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        # Registry.new holds its Python lock during post-install tests. Match the
+        # supported HttpCase test technique; DB cursors remain genuinely separate.
+        with patch.object(Registry, '_lock', DummyRLock()), ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(worker, calls))
         path = Path(__file__).resolve().parents[1] / '.test/phase3-concurrency.json'
         evidence = json.loads(path.read_text()) if path.exists() else {}

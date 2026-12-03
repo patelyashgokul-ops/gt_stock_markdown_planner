@@ -27,4 +27,7 @@ scope_audit,audit company,gt.markdown.audit,,crud,"[('company_id', 'in', company
 scope_reason,reason owner company,gt.markdown.reason.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 access_scan_origin_planner,scan origin planner,gt.markdown.scan.origin,group_markdown_planner,r,
 scope_scan_origin,scan origin company owner,gt.markdown.scan.origin,,crud,"[('company_id', 'in', company_ids), ('user_id', '=', user.id)]"
+access_validation_planner,validation planner,gt.markdown.validation.wizard,group_markdown_planner,crd,
+access_validation_approver,validation approver,gt.markdown.validation.wizard,group_markdown_approver,crd,
+scope_validation,validation owner company,gt.markdown.validation.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 

@@ -101,7 +101,9 @@ class Campaign(models.Model):
 
     @api.model
     def _search_can_review(self, operator, value):
-        if operator != '=' or value is not True or not self.env.user.has_group(PREFIX + 'group_markdown_approver'):
+        if operator != 'in':
+            return NotImplemented
+        if not self.env.user.has_group(PREFIX + 'group_markdown_approver'):
             return [('id', '=', 0)]
         return [('state', '=', 'submitted'), ('submission_snapshot_id.creator_id', '!=', self.env.uid),
                 ('submission_snapshot_id.submitted_by_id', '!=', self.env.uid),
@@ -322,6 +324,20 @@ class Campaign(models.Model):
     def action_reset_suggestions(self):
         return self.action_refresh_calculations(reset_suggestions=True)
 
+    def action_validate_current(self):
+        self.ensure_one()
+        self._scope()
+        if not any(self.env.user.has_group(PREFIX + 'group_markdown_' + role) for role in ('planner', 'approver')):
+            raise AccessError(_('Current-data review requires a planner or approver.'))
+        try:
+            self._revalidate()
+            message = _('Current stock, cost, policy, pricing and offer dates match the proposal. Native pricing conflicts require Phase 4 verification.')
+        except (ValidationError, UserError) as error:
+            message = str(error)
+        model = self.env['gt.markdown.validation.wizard'].with_context({}, allowed_company_ids=self.company_id.ids)
+        w = super(ValidationWizard, model).create({'campaign_id': self.id, 'report': message})
+        return {'type': 'ir.actions.act_window', 'res_model': w._name, 'res_id': w.id, 'view_mode': 'form', 'target': 'new'}
+
     def action_add_aging_products(self):
         self.ensure_one()
         self._owner()
@@ -541,6 +557,7 @@ class CampaignLine(models.Model):
     _order = 'sequence, product_id, id'
     _check_company_auto = True
     campaign_id = fields.Many2one('gt.markdown.campaign', required=True, ondelete='restrict', check_company=True)
+    campaign_state = fields.Selection(related='campaign_id.state')
     company_id = fields.Many2one('res.company', required=True, readonly=True, index=True)
     currency_id = fields.Many2one('res.currency', required=True, readonly=True)
     warehouse_id = fields.Many2one('stock.warehouse', required=True, readonly=True, check_company=True)
@@ -678,6 +695,10 @@ class CampaignLine(models.Model):
                 l.campaign_id._audit('product_removed', product=l.product_id, before=l._payload())
             return super().unlink()
 
+    def action_remove_product(self):
+        self.unlink()
+        return {'type': 'ir.actions.act_window_close'}
+
 
 class Immutable(models.AbstractModel):
     _name = 'gt.markdown.immutable'
@@ -772,3 +793,18 @@ class ScanOrigin(models.Model):
     user_id = fields.Many2one('res.users', required=True, ondelete='restrict')
     token = fields.Char(required=True)
     _token_unique = models.Constraint('UNIQUE(token)', 'This validated selection was already applied.')
+
+
+class ValidationWizard(models.TransientModel):
+    _name = 'gt.markdown.validation.wizard'
+    _description = 'Current Markdown Validation Report'
+    campaign_id = fields.Many2one('gt.markdown.campaign', required=True, ondelete='cascade', readonly=True)
+    company_id = fields.Many2one(related='campaign_id.company_id', store=True)
+    report = fields.Text(readonly=True)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_('Use Validate Current Data to generate a report.'))
+
+    def write(self, vals):
+        raise AccessError(_('Validation reports cannot be edited.'))
