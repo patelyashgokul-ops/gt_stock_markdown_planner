@@ -22,6 +22,7 @@ BASIS = ('Quant-based estimated stock age; Estimated current product cost; tax-e
 class ScanWizard(models.TransientModel):
     _name = 'gt.markdown.scan.wizard'
     _description = 'Scan Aging Stock'
+    _rec_name = 'warehouse_id'
     _check_company_auto = True
 
     company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company)

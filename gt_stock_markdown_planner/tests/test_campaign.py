@@ -101,6 +101,23 @@ class TestCampaign(MarkdownCase):
             w.action_create_campaign()
         self.assertFalse(self.env['gt.markdown.campaign'].search([('creator_id', '=', self.planner.id)]))
 
+    def test_same_second_rescan_uses_current_basis_in_origin(self):
+        """Second-resolution timestamps cannot alias two materially different scans."""
+        self.quant()
+        timestamp = fields.Datetime.now()
+        with patch('odoo.fields.Datetime.now', return_value=timestamp):
+            w, lines = self.scan()
+            w.action_select_eligible()
+            first = w.action_create_campaign()['res_id']
+            self.product.standard_price = 58
+            w.action_scan()
+            w.action_select_eligible()
+            second = w.action_create_campaign()['res_id']
+            self.assertNotEqual(first, second)
+            self.assertEqual(w.action_create_campaign()['res_id'], second)
+            c = self.env['gt.markdown.campaign'].with_user(self.planner).browse(second)
+            self.assertEqual(c.line_ids.estimated_unit_cost, 58)
+
     def test_scope_foreign_currency_and_client_defaults(self):
         """P3-T10,T11,T12,T91..94: create and default context are equally guarded."""
         base = dict(name='Manual Draft', company_id=self.company.id, warehouse_id=self.warehouse.id, pricelist_id=self.pricelist.id)

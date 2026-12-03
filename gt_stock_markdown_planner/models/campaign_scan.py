@@ -21,7 +21,12 @@ class CampaignScan(models.TransientModel):
             self._lock()
             proposals = self._validated_proposals()
             token = hashlib.sha256(canonical(dict(wizard=self.id, scan=fields.Datetime.to_string(self.scan_timestamp),
-                selected=[(v['product_id'], v['proposed_discount_pct']) for v in proposals])).encode()).hexdigest()
+                scope=(self.company_id.id, self.warehouse_id.id, self.pricelist_id.id,
+                    self.minimum_age_days, self.minimum_available_qty),
+                selected=[{key: v[key] for key in ('product_id', 'proposed_discount_pct', 'source_basis_hash',
+                    'estimated_unit_cost', 'original_unit_price', 'eligible_aging_qty', 'total_warehouse_available_qty',
+                    'policy_id', 'policy_line_id', 'suggested_discount_pct', 'minimum_margin_pct', 'policy_threshold_days')}
+                    for v in proposals])).encode()).hexdigest()
             campaigns = self.env['gt.markdown.campaign']
             previous = self.env['gt.markdown.scan.origin'].search([('token', '=', token)], limit=1).campaign_id
             if previous:
