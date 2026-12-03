@@ -430,10 +430,20 @@ class Dashboard(models.AbstractModel):
         company = scoped.env.company
         def options(model, domain):
             return [{'id': r.id, 'name': r.display_name} for r in scoped.env[model].search(domain, limit=500)]
+        warehouses=options('stock.warehouse',[('company_id','=',company.id)])
+        pricelists=options('product.pricelist',[('company_id','=',company.id),('currency_id','=',company.currency_id.id)])
+        warehouse_ids=[r['id'] for r in warehouses]
+        pricelist_ids=[r['id'] for r in pricelists]
+        preferred=scoped.env['gt.markdown.inventory.snapshot'].search([('company_id','=',company.id),
+            ('warehouse_id','in',warehouse_ids),('pricelist_id','in',pricelist_ids),('category_id','=',False),
+            ('minimum_age_days','=',30),('analysis_at','!=',False)],limit=1)
+        campaign=scoped.env['gt.markdown.campaign'].search([('company_id','=',company.id),
+            ('warehouse_id','in',warehouse_ids),('pricelist_id','in',pricelist_ids)],limit=1) if not preferred else scoped.env['gt.markdown.campaign']
         return dict(company_id=company.id,
             companies=[{'id': c.id, 'name': c.name} for c in self.env.companies],
-            warehouses=options('stock.warehouse', [('company_id', '=', company.id)]),
-            pricelists=options('product.pricelist', [('company_id', '=', company.id), ('currency_id', '=', company.currency_id.id)]),
+            warehouses=warehouses,pricelists=pricelists,
+            default_warehouse_id=preferred.warehouse_id.id or campaign.warehouse_id.id or (warehouse_ids[0] if warehouse_ids else False),
+            default_pricelist_id=preferred.pricelist_id.id or campaign.pricelist_id.id or (pricelist_ids[0] if pricelist_ids else False),
             categories=options('product.category', [('company_id', 'in', [False, company.id])]),
             planners=options('res.users', [('company_ids', 'in', company.id), ('share', '=', False)]),
             states=[{'id': s, 'name': label} for s, label in STATES],
@@ -579,6 +589,8 @@ class Dashboard(models.AbstractModel):
     @api.model
     def drilldown(self, filters, target):
         scoped, filters = self._scope(filters)
+        if not isinstance(target,str):
+            raise ValidationError(_('Unsupported dashboard navigation target.'))
         domain = scoped._campaign_domain(filters)
         model = 'gt.markdown.campaign'
         now = fields.Datetime.now()

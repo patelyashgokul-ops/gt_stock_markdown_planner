@@ -38,8 +38,8 @@ export class MarkdownDashboard extends Component {
             if (sequence !== this.sequence) { return; }
             this.state.options = options;
             this.state.filters = { company_id: options.company_id, minimum_age_days: 30,
-                warehouse_id: options.warehouses[0]?.id || false,
-                pricelist_id: options.pricelists[0]?.id || false };
+                warehouse_id: options.default_warehouse_id || options.warehouses[0]?.id || false,
+                pricelist_id: options.default_pricelist_id || options.pricelists[0]?.id || false };
             await this.load();
         } catch {
             if (sequence === this.sequence) {
