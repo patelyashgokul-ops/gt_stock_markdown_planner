@@ -104,9 +104,10 @@ class TestPolicy(MarkdownCase):
             cr.commit()
         started = threading.Event()
         results = []
+        contender_cursor = self.registry.cursor()
         def contender():
             try:
-                with self.registry.cursor() as cr:
+                with contender_cursor as cr:
                     env = api.Environment(cr, SUPERUSER_ID, {'allowed_company_ids':[cid]})
                     started.set()
                     env['gt.markdown.policy'].create({'name':'Contender','company_id':cid,'active':True,
