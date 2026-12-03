@@ -96,6 +96,8 @@ class Publication(models.Model):
             p = line.product_id.with_company(self.company_id)
             if not p.active or not p.sale_ok:
                 issues.append('Product Unavailable')
+            if p.uom_id != line.uom_id:
+                issues.append('Unsupported Pricing Configuration: product UoM changed')
             taxes = p.taxes_id.filtered(lambda t: t.company_id == self.company_id)
             if any(t.price_include for t in taxes.flatten_taxes_hierarchy()):
                 issues.append('Unsupported Pricing Configuration: inclusive taxes')
@@ -107,7 +109,9 @@ class Publication(models.Model):
                 found['rule:%s' % line.id] = '; '.join(issues)
             cost = p.standard_price
             policy = self.env['gt.markdown.policy']._resolve_policy(self.company_id, p.categ_id)
-            rule = policy._resolve_rule(c.line_ids.filtered(lambda l: l.product_id == p).weighted_average_age_days) if policy else False
+            planned_age = c.line_ids.filtered(lambda l: l.product_id == p).weighted_average_age_days
+            elapsed_age = max(0, (now - c.scan_timestamp).total_seconds() / 86400) if c.scan_timestamp else 0
+            rule = policy._resolve_rule(planned_age + elapsed_age) if policy else False
             floor = max(line.approved_minimum_margin, rule.minimum_margin_pct if rule else 0)
             margin = (line.approved_fixed_price - cost) / line.approved_fixed_price * 100 if finite(cost) and cost > 0 else 0
             evidence_write(line, {'current_gross_margin': margin})
@@ -317,6 +321,7 @@ class CampaignPublication(models.Model):
     def _cron_reconcile_publications(self, limit=50):
         # Configured service identity is base.user_root; it observes existing offers
         # only. Never approves, publishes, cancels or rewrites native rules.
+        limit = min(max(int(limit), 1), 200)
         publications = self.env['gt.markdown.publication'].search([
             ('publication_status', 'in', ['scheduled', 'active'])], order='last_integrity_check_at asc, id', limit=limit)
         for p in publications:
