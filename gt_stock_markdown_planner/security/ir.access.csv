@@ -9,4 +9,20 @@ access_scan_planner,scan planner,gt.markdown.scan.wizard,group_markdown_planner,
 access_scan_line_planner,scan line planner,gt.markdown.scan.line,group_markdown_planner,crud,
 scope_scan,scan scope,gt.markdown.scan.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 scope_scan_line,scan line scope,gt.markdown.scan.line,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id), ('wizard_id.create_uid', '=', user.id)]"
+access_campaign_viewer,campaign viewer,gt.markdown.campaign,group_markdown_viewer,r,
+access_campaign_planner,campaign planner,gt.markdown.campaign,group_markdown_planner,crw,
+access_campaign_approver,campaign approver,gt.markdown.campaign,group_markdown_approver,rw,
+access_campaign_line_viewer,campaign product viewer,gt.markdown.campaign.line,group_markdown_viewer,r,
+access_campaign_line_planner,campaign product planner,gt.markdown.campaign.line,group_markdown_planner,crud,
+access_revision_viewer,revision viewer,gt.markdown.campaign.revision,group_markdown_viewer,r,
+access_revision_line_viewer,revision product viewer,gt.markdown.campaign.revision.line,group_markdown_viewer,r,
+access_audit_viewer,audit viewer,gt.markdown.audit,group_markdown_viewer,r,
+access_reason_planner,reason planner,gt.markdown.reason.wizard,group_markdown_planner,crud,
+access_reason_approver,reason approver,gt.markdown.reason.wizard,group_markdown_approver,crud,
+scope_campaign,campaign company,gt.markdown.campaign,,crud,"[('company_id', 'in', company_ids)]"
+scope_campaign_line,campaign product company,gt.markdown.campaign.line,,crud,"[('company_id', 'in', company_ids)]"
+scope_revision,revision company,gt.markdown.campaign.revision,,crud,"[('company_id', 'in', company_ids)]"
+scope_revision_line,revision product company,gt.markdown.campaign.revision.line,,crud,"[('company_id', 'in', company_ids)]"
+scope_audit,audit company,gt.markdown.audit,,crud,"[('company_id', 'in', company_ids)]"
+scope_reason,reason owner company,gt.markdown.reason.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 

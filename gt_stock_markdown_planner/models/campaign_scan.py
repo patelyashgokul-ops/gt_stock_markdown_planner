@@ -1,0 +1,55 @@
+import hashlib
+from odoo import fields, models, _
+from odoo.exceptions import ValidationError, UserError
+from .scan import ScanWizard
+from .campaign import CampaignLine, canonical
+
+
+class CampaignScan(models.TransientModel):
+    _inherit = 'gt.markdown.scan.wizard'
+
+    target_campaign_id = fields.Many2one('gt.markdown.campaign', readonly=True, ondelete='cascade')
+
+    def _set_target(self, campaign):
+        self._authorize()
+        campaign._owner()
+        super(ScanWizard, self).write({'target_campaign_id': campaign.id})
+
+    def action_create_campaign(self):
+        self.ensure_one()
+        with self.env.cr.savepoint():
+            self._lock()
+            proposals = self._validated_proposals()
+            token = hashlib.sha256(canonical(dict(wizard=self.id, scan=fields.Datetime.to_string(self.scan_timestamp),
+                selected=[(v['product_id'], v['proposed_discount_pct']) for v in proposals])).encode()).hexdigest()
+            campaigns = self.env['gt.markdown.campaign']
+            previous = campaigns.with_context(active_test=False).search([('origin_token', '=', token)], limit=1)
+            if previous:
+                return self._campaign_action(previous)
+            campaign = self.target_campaign_id
+            if campaign:
+                campaign._lock()
+                campaign._owner()
+                if campaign.state != 'draft':
+                    raise UserError(_('Only Draft campaigns can receive products.'))
+                if (campaign.company_id, campaign.warehouse_id, campaign.pricelist_id) != (self.company_id, self.warehouse_id, self.pricelist_id):
+                    raise ValidationError(_('Scanner scope must match the target campaign.'))
+                if campaign.line_ids and (campaign.minimum_age_days != self.minimum_age_days or campaign.minimum_available_qty != self.minimum_available_qty):
+                    raise ValidationError(_('Use the campaign age and quantity thresholds for additional products.'))
+                duplicates = campaign.line_ids.product_id.filtered(lambda p: p.id in [v['product_id'] for v in proposals])
+                if duplicates:
+                    raise ValidationError(_('Products already present: %s', ', '.join(duplicates.mapped('display_name'))))
+            else:
+                campaign = campaigns.create(dict(name='Clearance — %s' % self.warehouse_id.name,
+                    company_id=self.company_id.id, warehouse_id=self.warehouse_id.id, pricelist_id=self.pricelist_id.id))
+                campaign._set({'origin_token': token})
+            campaign._set(dict(minimum_age_days=self.minimum_age_days, minimum_available_qty=self.minimum_available_qty,
+                scan_timestamp=self.scan_timestamp))
+            lm = self.env['gt.markdown.campaign.line'].with_context({})
+            lines = super(CampaignLine, lm).create([dict(lm._values(v), campaign_id=campaign.id) for v in proposals])
+            for line in lines:
+                campaign._audit('product_added', product=line.product_id, after=line._payload())
+            return self._campaign_action(campaign)
+
+    def _campaign_action(self, campaign):
+        return {'type': 'ir.actions.act_window', 'res_model': campaign._name, 'res_id': campaign.id, 'view_mode': 'form', 'target': 'current'}

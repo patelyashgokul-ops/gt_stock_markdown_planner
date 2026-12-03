@@ -1,0 +1,79 @@
+<odoo>
+<record id="campaign_list" model="ir.ui.view"><field name="name">markdown.campaign.list</field><field name="model">gt.markdown.campaign</field><field name="arch" type="xml">
+ <list create="1" delete="0" duplicate="0" decoration-info="state == 'submitted'" decoration-success="state == 'approved'" decoration-danger="exception_count &gt; 0">
+  <field name="reference"/><field name="name"/><field name="company_id" groups="base.group_multi_company"/><field name="warehouse_id"/><field name="pricelist_id"/>
+  <field name="total_product_count"/><field name="total_inventory_cost"/><field name="total_estimated_clearance_revenue"/><field name="total_estimated_gross_profit"/><field name="total_estimated_markdown_value"/>
+  <field name="date_start"/><field name="date_end"/><field name="planner_id"/><field name="state" widget="badge"/><field name="exception_count"/><field name="currency_id" column_invisible="True"/>
+ </list>
+</field></record>
+<record id="campaign_form" model="ir.ui.view"><field name="name">markdown.campaign.form</field><field name="model">gt.markdown.campaign</field><field name="arch" type="xml">
+ <form delete="0" duplicate="0"><header>
+  <button name="action_submit" type="object" string="Submit for Approval" class="btn-primary" groups="group_markdown_planner" invisible="state != 'draft'"/>
+  <button name="action_approve" type="object" string="Approve" class="btn-primary" groups="group_markdown_approver" invisible="not can_review"/>
+  <button name="action_reject" type="object" string="Reject" groups="group_markdown_approver" invisible="not can_review"/>
+  <button name="action_withdraw_submission" type="object" string="Withdraw Submission" groups="group_markdown_planner" invisible="state != 'submitted'"/>
+  <button name="action_reset_to_draft" type="object" string="Return to Draft" groups="group_markdown_planner,group_markdown_approver" invisible="state not in ('submitted','rejected')"/>
+  <button name="action_withdraw_approval" type="object" string="Withdraw Approval" groups="group_markdown_approver" invisible="state != 'approved'"/>
+  <button name="action_cancel" type="object" string="Cancel" groups="group_markdown_planner,group_markdown_approver" invisible="state not in ('draft','submitted','approved','rejected')"/>
+  <field name="state" widget="statusbar" statusbar_visible="draft,submitted,approved,rejected,cancelled"/>
+ </header><sheet>
+  <field name="can_review" invisible="1"/><field name="currency_id" invisible="1"/><field name="active" invisible="1"/>
+  <div class="alert alert-info" role="status">Financial values are estimates. Warehouse determines stock analysis only. A future variant offer applies wherever the selected pricelist is used, including unaged units. Eligible stock is not a promotional quantity cap. Approval does not activate pricing.</div>
+  <group><group><field name="reference"/><field name="name" readonly="state != 'draft'"/><field name="campaign_objective" readonly="state != 'draft'"/>
+   <field name="company_id" readonly="state != 'draft' or total_product_count &gt; 0"/><field name="warehouse_id" domain="[('company_id','=',company_id)]" readonly="state != 'draft' or total_product_count &gt; 0"/>
+   <field name="pricelist_id" domain="[('company_id','=',company_id)]" readonly="state != 'draft' or total_product_count &gt; 0"/></group>
+   <group><field name="planner_id" readonly="state != 'draft'"/><field name="date_start" readonly="state != 'draft'"/><field name="date_end" readonly="state != 'draft'"/><field name="validation_status"/><field name="last_validation_date"/></group>
+  </group>
+  <group string="Eligible Financial Estimates"><group><field name="total_inventory_cost"/><field name="total_original_retail_value"/><field name="total_estimated_clearance_revenue"/><field name="total_estimated_gross_profit"/></group>
+   <group><field name="total_estimated_markdown_value"/><field name="original_weighted_gross_margin_pct"/><field name="proposed_weighted_gross_margin_pct"/><field name="estimated_gross_profit_reduction"/></group></group>
+  <notebook>
+   <page string="Markdown Products">
+    <button name="action_add_aging_products" type="object" string="Add Aging Products" groups="group_markdown_planner" invisible="state != 'draft'"/>
+    <button name="action_refresh_calculations" type="object" string="Refresh Calculations" groups="group_markdown_planner" invisible="state != 'draft'"/>
+    <button name="action_reset_suggestions" type="object" string="Refresh and Reset Discounts to Suggestions" groups="group_markdown_planner" invisible="state != 'draft'" confirm="Replace manual discounts with current policy suggestions?"/>
+    <field name="line_ids" readonly="state != 'draft'"><list create="0" delete="0" open_form_view="1" decoration-warning="manual_discount" decoration-danger="validation_status != 'eligible'">
+     <field name="product_id"/><field name="product_name_snapshot" optional="hide"/><field name="eligible_aging_qty"/><field name="uom_id"/><field name="weighted_average_age_days"/>
+     <field name="original_unit_price"/><field name="estimated_unit_cost"/><field name="suggested_discount_pct"/><field name="proposed_discount_pct"/>
+     <field name="proposed_unit_price"/><field name="minimum_margin_pct"/><field name="proposed_gross_margin_pct"/><field name="estimated_clearance_revenue"/><field name="estimated_gross_profit"/>
+     <field name="manual_discount" string="Manual Proposal"/><field name="validation_status"/><field name="exception_message" optional="hide"/>
+    </list></field>
+   </page>
+   <page string="Financial Review"><group><field name="calculation_basis"/><field name="total_product_count"/><field name="eligible_product_count"/><field name="blocked_product_count"/><field name="blocked_retail_exposure"/></group></page>
+   <page string="Validation and Exceptions"><group><field name="exception_count"/><field name="minimum_age_days"/><field name="minimum_available_qty"/><field name="scan_timestamp"/></group><p>Submission and approval check current stock, cost, catalog price, policy, currency and offer dates. Material changes block the action with previous and current values. Return to Draft and explicitly refresh; submitted and approved estimates remain frozen.</p></page>
+   <page string="Approval History"><group><group><field name="creator_id"/><field name="submission_revision"/><field name="submission_date"/><field name="submitted_by_id"/><field name="submission_snapshot_id"/></group>
+    <group><field name="approval_date"/><field name="approved_by_id"/><field name="approval_snapshot_id"/><field name="rejection_date"/><field name="rejected_by_id"/><field name="rejection_reason"/><field name="cancellation_date"/><field name="cancelled_by_id"/><field name="cancellation_reason"/></group></group></page>
+   <page string="Revision Snapshots"><field name="revision_ids"><list create="0" edit="0" delete="0"><field name="number"/><field name="submitted_by_id"/><field name="submission_date"/><field name="digest"/></list></field></page>
+   <page string="Audit History"><field name="audit_ids"><list create="0" edit="0" delete="0"><field name="event_datetime"/><field name="actor_name"/><field name="event_type"/><field name="previous_state"/><field name="new_state"/><field name="revision_id"/><field name="affected_product_id"/><field name="reason"/></list></field></page>
+   <page string="Campaign Notes"><field name="description" readonly="state != 'draft'"/></page>
+  </notebook>
+ </sheet><chatter/></form>
+</field></record>
+<record id="campaign_line_form" model="ir.ui.view"><field name="name">markdown.campaign.line.form</field><field name="model">gt.markdown.campaign.line</field><field name="arch" type="xml">
+ <form create="0" duplicate="0"><sheet><group><group><field name="campaign_id"/><field name="product_id"/><field name="product_name_snapshot"/><field name="product_reference_snapshot"/><field name="category_name_snapshot"/><field name="uom_name_snapshot"/><field name="eligible_aging_qty"/><field name="total_warehouse_available_qty"/><field name="unknown_age_qty"/><field name="oldest_estimated_age_days"/><field name="weighted_average_age_days"/></group>
+ <group><field name="original_unit_price"/><field name="estimated_unit_cost"/><field name="policy_name_snapshot"/><field name="suggested_discount_pct"/><field name="proposed_discount_pct"/><field name="minimum_margin_pct"/><field name="proposed_unit_price"/><field name="minimum_allowed_price"/><field name="maximum_allowed_discount_pct"/><field name="proposed_gross_margin_pct"/><field name="validation_status"/><field name="exception_message"/></group></group><field name="planner_notes"/></sheet></form>
+</field></record>
+<record id="revision_form" model="ir.ui.view"><field name="name">markdown.revision.form</field><field name="model">gt.markdown.campaign.revision</field><field name="arch" type="xml">
+ <form create="0" edit="0" delete="0" duplicate="0"><sheet><group><field name="campaign_id"/><field name="number"/><field name="company_id"/><field name="creator_id"/><field name="planner_id"/><field name="submitted_by_id"/><field name="submission_date"/><field name="digest"/></group><field name="line_ids"><list create="0" edit="0" delete="0"><field name="product_id"/><field name="product_name"/></list></field><group string="Exact Reviewed Proposal"><field name="payload" widget="json" nolabel="1"/></group></sheet></form>
+</field></record>
+<record id="revision_line_form" model="ir.ui.view"><field name="name">markdown.revision.line.form</field><field name="model">gt.markdown.campaign.revision.line</field><field name="arch" type="xml"><form create="0" edit="0" delete="0" duplicate="0"><sheet><group><field name="revision_id"/><field name="product_name"/><field name="payload" widget="json"/></group></sheet></form></field></record>
+<record id="audit_form" model="ir.ui.view"><field name="name">markdown.audit.form</field><field name="model">gt.markdown.audit</field><field name="arch" type="xml"><form create="0" edit="0" delete="0" duplicate="0"><sheet><group><field name="campaign_id"/><field name="event_datetime"/><field name="actor_name"/><field name="event_type"/><field name="previous_state"/><field name="new_state"/><field name="revision_id"/><field name="reason"/><field name="structured_before_values" widget="json"/><field name="structured_after_values" widget="json"/></group></sheet></form></field></record>
+<record id="reason_form" model="ir.ui.view"><field name="name">markdown.reason.form</field><field name="model">gt.markdown.reason.wizard</field><field name="arch" type="xml"><form><group><field name="campaign_id" readonly="1"/><field name="operation" readonly="1"/><field name="reason"/></group><footer><button name="action_confirm" type="object" string="Confirm" class="btn-primary"/><button special="cancel" string="Discard"/></footer></form></field></record>
+<record id="campaign_search" model="ir.ui.view"><field name="name">markdown.campaign.search</field><field name="model">gt.markdown.campaign</field><field name="arch" type="xml"><search>
+ <field name="reference"/><field name="name"/><field name="company_id"/><field name="warehouse_id"/><field name="pricelist_id"/><field name="planner_id"/>
+ <filter name="mine" string="My Campaigns" domain="[('planner_id','=',uid)]"/>
+ <filter name="draft" string="Draft" domain="[('state','=','draft')]"/><filter name="submitted" string="Submitted" domain="[('state','=','submitted')]"/><filter name="approved" string="Approved" domain="[('state','=','approved')]"/><filter name="rejected" string="Rejected" domain="[('state','=','rejected')]"/><filter name="cancelled" string="Cancelled" domain="[('state','=','cancelled')]"/>
+ <filter name="revision" string="Requires Revision" domain="[('state','=','rejected')]"/><filter name="exceptions" string="Exceptions" domain="[('line_ids.validation_status','!=','eligible')]"/><filter name="margin" string="Margin Violations" domain="[('line_ids.exception_code','like','margin')]"/>
+ <filter name="upcoming" string="Upcoming Offers" domain="[('date_start','&gt;',context_today().strftime('%Y-%m-%d'))]"/>
+ <group><filter name="state" string="Status" context="{'group_by':'state'}"/><filter name="warehouse" string="Warehouse" context="{'group_by':'warehouse_id'}"/><filter name="pricelist" string="Pricelist" context="{'group_by':'pricelist_id'}"/><filter name="planner" string="Planner" context="{'group_by':'planner_id'}"/><filter name="company" string="Company" context="{'group_by':'company_id'}"/><filter name="start" string="Offer Start" context="{'group_by':'date_start'}"/></group>
+</search></field></record>
+<record id="action_campaigns" model="ir.actions.act_window"><field name="name">Markdown Campaigns</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field></record>
+<record id="action_pending" model="ir.actions.act_window"><field name="name">Pending Approvals</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field><field name="domain">[('can_review','=',True)]</field></record>
+<record id="action_approved" model="ir.actions.act_window"><field name="name">Approved Campaigns</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field><field name="domain">[('state','=','approved')]</field></record>
+<record id="action_rejected" model="ir.actions.act_window"><field name="name">Rejected Campaigns</field><field name="res_model">gt.markdown.campaign</field><field name="view_mode">list,form</field><field name="domain">[('state','=','rejected')]</field></record>
+<menuitem id="menu_campaigns" name="Markdown Campaigns" parent="menu_operations" action="action_campaigns" groups="group_markdown_viewer"/>
+<menuitem id="menu_reviews" name="Reviews" parent="menu_markdown" sequence="20" groups="group_markdown_viewer"/>
+<menuitem id="menu_pending" name="Pending Approvals" parent="menu_reviews" action="action_pending" groups="group_markdown_approver"/>
+<menuitem id="menu_approved" name="Approved Campaigns" parent="menu_reviews" action="action_approved"/>
+<menuitem id="menu_rejected" name="Rejected Campaigns" parent="menu_reviews" action="action_rejected"/>
+<record id="menu_operations" model="ir.ui.menu"><field name="group_ids" eval="[(6,0,[ref('group_markdown_viewer')])]"/></record>
+</odoo>

@@ -4,6 +4,7 @@
  <field name="arch" type="xml"><form string="Scan Aging Stock"><header>
   <button name="action_scan" type="object" string="Scan / Rescan" class="btn-primary" confirm="Rescanning replaces all temporary results and resets manual discounts and selections."/>
   <button name="action_results" type="object" string="Review Results" invisible="scan_status != 'done'"/>
+  <button name="action_create_campaign" type="object" string="Create Markdown Campaign / Add Products" invisible="scan_status != 'done'" class="btn-primary"/>
   <button name="action_select_eligible" type="object" string="Select All Eligible" invisible="scan_status != 'done'"/>
   <button name="action_clear_selection" type="object" string="Clear Selection" invisible="scan_status != 'done'"/>
   <field name="scan_status" widget="statusbar"/>
