@@ -483,6 +483,21 @@ class Campaign(models.Model):
         self.ensure_one()
         if reason is None:
             self._scope()
+            allowed = {'reject': ('submitted',), 'withdraw_submission': ('submitted',),
+                'reset_to_draft': ('submitted', 'rejected'), 'withdraw_approval': ('approved',),
+                'cancel': ('draft', 'submitted', 'rejected', 'approved')}
+            if self.state not in allowed.get(operation, ()):
+                raise UserError(_('This workflow action is not available in the current state.'))
+            if operation in ('reject', 'withdraw_approval') or (operation == 'cancel' and self.state in ('submitted', 'approved')):
+                self._role('approver')
+            elif not self.env.user.has_group(PREFIX + 'group_markdown_approver'):
+                self._owner()
+            if operation == 'reject':
+                self._verify_snapshot()
+                if not self._independent(self.env.user):
+                    raise AccessError(_('Independent rejection is required.'))
+            if operation in ('withdraw_approval', 'cancel'):
+                self._assert_unpublished()
             return {'type': 'ir.actions.act_window', 'res_model': 'gt.markdown.reason.wizard', 'view_mode': 'form',
                 'target': 'new', 'context': {'default_campaign_id': self.id, 'default_operation': operation}}
         if not isinstance(reason, str) or not reason.strip():

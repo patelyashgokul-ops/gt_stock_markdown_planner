@@ -540,6 +540,9 @@ class TestCampaign(MarkdownCase):
         self.quant()
         c = self.submitted()
         model = self.env['gt.markdown.reason.wizard'].with_user(self.approver)
+        with self.assertRaises(AccessError):
+            c.with_user(self.viewer).action_reject()
+        self.assertEqual(c.with_user(self.approver).action_reject()['res_model'], model._name)
         w = model.create({'campaign_id': c.id, 'operation': 'reject', 'reason': 'Review dates and objective'})
         with self.assertRaises(AccessError):
             w.with_user(self.planner).action_confirm()
