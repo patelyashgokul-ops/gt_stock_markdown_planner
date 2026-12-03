@@ -162,7 +162,7 @@ class TestCampaign(MarkdownCase):
             self.assertAlmostEqual(c[k], value)
         self.assertNotAlmostEqual(c.proposed_weighted_gross_margin_pct, (25 + 37.5) / 2)
         actual = {k: c[k] for k in expected}
-        (Path(__file__).resolve().parents[1] / '.test/phase3-financial.json').write_text(json.dumps({'expected': expected, 'actual': actual}, indent=2))
+        (Path(__file__).resolve().parents[1] / '.test/phase4-regression-phase3-financial.json').write_text(json.dumps({'expected': expected, 'actual': actual}, indent=2))
         b.proposed_discount_pct = 50
         self.assertEqual(c.blocked_product_count, 1)
         self.assertEqual(c.total_estimated_clearance_revenue, 6400)
@@ -703,5 +703,5 @@ class TestCampaign(MarkdownCase):
         times['queries'] = self.cr.sql_log_count - queries
         self.assertEqual(len(c.approval_snapshot_id.line_ids), 100)
         self.assertEqual(c.total_estimated_clearance_revenue, 640000)
-        (Path(__file__).resolve().parents[1] / '.test/phase3-benchmark.json').write_text(json.dumps(times, indent=2))
+        (Path(__file__).resolve().parents[1] / '.test/phase4-regression-phase3-benchmark.json').write_text(json.dumps(times, indent=2))
         _logger.info('P3 BENCHMARK %s', times)

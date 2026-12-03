@@ -449,5 +449,5 @@ class TestScan(MarkdownCase):
             'environment': 'Windows; Python 3.14; PostgreSQL 18; Odoo 20 Community; TransactionCase warm ORM',
             'platform': platform.platform(), 'processor': platform.processor(), **timings}
         evidence['remaining_orm_insert_and_workflow_seconds'] = round(duration - timings['read_aggregate_price_calculate_seconds'], 4)
-        (Path(__file__).resolve().parents[1] / '.test/phase2-benchmark.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
+        (Path(__file__).resolve().parents[1] / '.test/phase4-regression-phase2-benchmark.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
         _logger.info('P2 BENCHMARK %s', json.dumps(evidence))
