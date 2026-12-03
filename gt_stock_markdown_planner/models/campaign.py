@@ -43,16 +43,16 @@ class Campaign(models.Model):
     _order = 'id desc'
 
     name = fields.Char(required=True, tracking=True)
-    reference = fields.Char(required=True, readonly=True, copy=False, index=True)
+    reference = fields.Char(required=True, readonly=True, copy=False, index=True, default='New')
     active = fields.Boolean(default=True)
     company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company, index=True)
-    currency_id = fields.Many2one('res.currency', required=True, readonly=True)
-    currency_rounding = fields.Float(required=True, readonly=True, digits=(16, 8))
+    currency_id = fields.Many2one('res.currency', required=True, readonly=True, default=lambda s: s.env.company.currency_id)
+    currency_rounding = fields.Float(required=True, readonly=True, digits=(16, 8), default=lambda s: s.env.company.currency_id.rounding)
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
     pricelist_id = fields.Many2one('product.pricelist', required=True, check_company=True)
     planner_id = fields.Many2one('res.users', required=True, default=lambda s: s.env.user)
     responsible_user_id = fields.Many2one(related='planner_id', string='Responsible Planner', readonly=True)
-    creator_id = fields.Many2one('res.users', required=True, readonly=True, ondelete='restrict')
+    creator_id = fields.Many2one('res.users', required=True, readonly=True, ondelete='restrict', default=lambda s: s.env.user)
     campaign_objective = fields.Char()
     description = fields.Html()
     scan_timestamp = fields.Datetime(readonly=True)
@@ -99,6 +99,12 @@ class Campaign(models.Model):
     can_assign_planner = fields.Boolean(compute='_compute_permissions')
     _reference_unique = models.Constraint('UNIQUE(company_id, reference)', 'Campaign reference must be unique per company.')
     _origin_unique = models.Constraint('UNIQUE(origin_token)', 'This scan selection already has a campaign.')
+
+    @api.onchange('company_id')
+    def _onchange_company_currency(self):
+        for c in self:
+            c.currency_id = c.company_id.currency_id
+            c.currency_rounding = c.company_id.currency_id.rounding
 
     def init(self):
         # Preserve the captured line increment when upgrading early Phase 3 test
@@ -253,8 +259,8 @@ class Campaign(models.Model):
             for c in self.sorted('company_id'):
                 c._lock()
                 c._owner()
-                if set(vals) == {'active'}:
-                    if c.state != 'cancelled':
+                if 'active' in vals:
+                    if c.state != 'cancelled' or set(vals) != {'active'}:
                         raise UserError(_('Only cancelled, unpublished campaigns may be archived.'))
                 elif c.state != 'draft':
                     raise UserError(_('Only Draft campaigns may be edited.'))

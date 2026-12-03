@@ -366,6 +366,8 @@ class TestCampaign(MarkdownCase):
             c.with_user(self.viewer).action_cancel('Unauthorized')
         with self.assertRaises(UserError):
             c.active = False
+        with self.assertRaises(UserError):
+            c.write({'active': False, 'name': 'Combined archive bypass'})
         c.action_submit()
         with self.assertRaises(AccessError):
             c.action_cancel('Withdraw first')
@@ -560,6 +562,12 @@ class TestCampaign(MarkdownCase):
         self.assertTrue(draft.can_plan)
         self.assertFalse(draft.can_assign_planner)
         self.assertFalse(draft.is_approver)
+        defaults = self.env['gt.markdown.campaign'].with_user(self.planner).default_get([
+            'reference', 'currency_id', 'creator_id', 'currency_rounding'])
+        self.assertEqual(defaults['reference'], 'New')
+        self.assertEqual(defaults['currency_id'], self.company.currency_id.id)
+        self.assertEqual(defaults['creator_id'], self.planner.id)
+        self.assertEqual(defaults['currency_rounding'], self.company.currency_id.rounding)
 
     def test_reason_wizard_security_and_actions(self):
         self.quant()
