@@ -2,7 +2,7 @@
     'name': 'Stock Markdown Planner',
     'author': 'Golok Technology',
     'version': '20.0.5.0.0',
-    'summary': 'Company-scoped aging stock markdown policies',
+    'summary': 'Plan aging stock markdowns, validate gross margins, approve clearance campaigns and publish scheduled pricelist offers.',
     'category': 'Inventory/Sales',
     'license': 'OPL-1',
     'depends': ['stock', 'sale_management', 'mail', 'web'],
