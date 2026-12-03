@@ -422,7 +422,10 @@ class CampaignPublication(models.Model):
         self._scope()
         rules = self.publication_ids.publication_line_ids.generated_pricelist_item_id
         rules.check_access('read')
-        return {'type': 'ir.actions.act_window', 'res_model': rules._name, 'view_mode': 'list,form', 'domain': [('id', 'in', rules.ids)]}
+        return {'type': 'ir.actions.act_window', 'res_model': rules._name, 'view_mode': 'list,form',
+            'views': [(self.env.ref('gt_stock_markdown_planner.generated_rule_list').id, 'list'),
+                      (self.env.ref('product.product_pricelist_item_form_view').id, 'form')],
+            'domain': [('id', 'in', rules.ids)]}
 
     def action_open_publication_exceptions(self):
         self.ensure_one()
