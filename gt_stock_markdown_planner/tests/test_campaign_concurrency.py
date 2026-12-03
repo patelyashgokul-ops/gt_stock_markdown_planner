@@ -56,6 +56,39 @@ def committed_fixture(registry, submitted=False, second=False, empty=False):
 
 @tagged('post_install', '-at_install')
 class TestCampaignConcurrency(TransactionCase):
+    def test_release_concurrent_same_product_added_to_campaign(self):
+        """Two independent selected scans cannot add the same variant twice."""
+        self.evidence_file = 'release/campaign-product-concurrency.json'
+        f = committed_fixture(self.registry)
+        with self.registry.cursor() as cr:
+            env = api.Environment(cr, SUPERUSER_ID, {'allowed_company_ids': [f['company']]})
+            campaign = env['gt.markdown.campaign'].browse(f['campaigns'][0])
+            product = env['product.product'].create(dict(name='Release race shoes', is_storable=True,
+                list_price=50, standard_price=25, taxes_id=[Command.clear()]))
+            env['stock.quant'].create(dict(product_id=product.id,
+                location_id=campaign.warehouse_id.lot_stock_id.id, quantity=100,
+                in_date=fields.Datetime.now()-timedelta(days=100)))
+            scans = []
+            for _ in range(2):
+                scan = env['gt.markdown.scan.wizard'].with_user(env['res.users'].browse(f['planner'])).create(dict(
+                    company_id=f['company'], warehouse_id=campaign.warehouse_id.id,
+                    pricelist_id=campaign.pricelist_id.id, product_ids=[Command.set(product.ids)]))
+                scan._set_target(campaign.with_user(env['res.users'].browse(f['planner'])))
+                scan.action_scan()
+                scan.action_select_eligible()
+                scans.append(scan.id)
+            product_id = product.id
+            cr.commit()
+        results = self.race(f, [(f['planner'], 'gt.markdown.scan.wizard', sid,
+                                'action_create_campaign', []) for sid in scans])
+        self.assertEqual(sorted(r['result'] for r in results), ['blocked', 'success'])
+        with self.registry.cursor() as cr:
+            env = api.Environment(cr, SUPERUSER_ID, {'allowed_company_ids': [f['company']]})
+            campaign = env['gt.markdown.campaign'].browse(f['campaigns'][0])
+            self.assertEqual(len(campaign.line_ids.filtered(lambda line: line.product_id.id == product_id)), 1)
+            self.assertEqual(len(campaign.audit_ids.filtered(lambda event:
+                event.event_type == 'product_added' and event.product_id.id == product_id)), 1)
+
     def test_p5_first_inventory_refresh_and_currency_change_serialize(self):
         """First analysis and company-currency reconfiguration cannot cross in flight."""
         self.evidence_file='phase5-currency-concurrency.json'
