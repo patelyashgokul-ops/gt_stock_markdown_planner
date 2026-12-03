@@ -121,7 +121,7 @@ class ScanWizard(models.TransientModel):
         w = self.with_context(allowed_company_ids=self.company_id.ids).with_company(self.company_id)
         locations = w.env['stock.location'].search([
             ('id', 'child_of', w.warehouse_id.view_location_id.id), ('usage', '=', 'internal'),
-            ('scrap_location', '=', False), ('company_id', 'in', [False, w.company_id.id]),
+            ('company_id', 'in', [False, w.company_id.id]),
             ('warehouse_id', '=', w.warehouse_id.id)])
         domain = [('company_id', '=', w.company_id.id), ('owner_id', '=', False),
                   ('location_id', 'in', locations.ids), ('product_id.active', '=', True),
@@ -354,3 +354,4 @@ class ScanLine(models.TransientModel):
     def unlink(self):
         self._authorize()
         return super().unlink()
+

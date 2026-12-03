@@ -7,5 +7,6 @@ company_policy,policy company,gt.markdown.policy,,crud,"[('company_id', 'in', co
 company_policy_line,policy_line company,gt.markdown.policy.line,,crud,"[('company_id', 'in', company_ids)]"
 access_scan_planner,scan planner,gt.markdown.scan.wizard,group_markdown_planner,crud,
 access_scan_line_planner,scan line planner,gt.markdown.scan.line,group_markdown_planner,crud,
-scope_scan,scan scope,gt.markdown.scan.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', uid)]"
-scope_scan_line,scan line scope,gt.markdown.scan.line,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', uid), ('wizard_id.create_uid', '=', uid)]"
+scope_scan,scan scope,gt.markdown.scan.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
+scope_scan_line,scan line scope,gt.markdown.scan.line,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id), ('wizard_id.create_uid', '=', user.id)]"
+
