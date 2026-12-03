@@ -46,3 +46,22 @@ test("P5 dashboard: duplicate refresh is suppressed while one is pending", async
     await first;
     expect(c.state.refreshing).toBe(false);
 });
+test("P5 dashboard: company switching clears amounts and incompatible filters", async () => {
+    const next = deferred();
+    const c = controller({ call: () => next.promise });
+    c.state.data = { company_id: 1, inventory: { aging_cost: 4800 } };
+    c.state.filters = { company_id: 1, warehouse_id: 10, pricelist_id: 11,
+        category_id: 12, planner_id: 13, state: "active", period_from: "2026-01-01 00:00:00" };
+    c.load = async () => {};
+    const changing = MarkdownDashboard.prototype.changeCompany.call(c, 2);
+    expect(c.state.data).toBe(null);
+    expect(c.state.options).toBe(null);
+    next.resolve({ company_id: 2, warehouses: [{ id: 20 }], pricelists: [{ id: 21 }] });
+    await changing;
+    expect(c.state.filters.company_id).toBe(2);
+    expect(c.state.filters.warehouse_id).toBe(20);
+    expect(c.state.filters.pricelist_id).toBe(21);
+    expect(c.state.filters.category_id).toBe(undefined);
+    expect(c.state.filters.planner_id).toBe(undefined);
+    expect(c.state.filters.period_from).toBe(undefined);
+});
