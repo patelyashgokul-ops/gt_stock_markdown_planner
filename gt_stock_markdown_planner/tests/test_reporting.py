@@ -1,0 +1,233 @@
+"""Reporting boundaries tested on real ORM records, not dashboard stub data."""
+import json
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+from odoo import Command, fields
+from odoo.exceptions import AccessError, ValidationError
+from odoo.tests import tagged
+from .common import MarkdownCase
+from .test_campaign import TestCampaign
+from ..models.scan import ScanWizard
+from ..models.calculation import bucket
+
+
+@tagged('post_install', '-at_install')
+class TestReporting(MarkdownCase):
+    setUpClass = classmethod(TestCampaign.setUpClass.__func__)
+    quant = TestCampaign.quant
+    scan = TestCampaign.scan
+    wizard = TestCampaign.wizard
+    campaign = TestCampaign.campaign
+    dates = TestCampaign.dates
+    submitted = TestCampaign.submitted
+    approved = TestCampaign.approved
+
+    def service(self, user=None):
+        return self.env['gt.markdown.dashboard'].with_user(user or self.planner).with_context(
+            allowed_company_ids=(self.company | self.other).ids)
+
+    def filters(self, **values):
+        return dict(company_id=self.company.id, warehouse_id=self.warehouse.id,
+                    pricelist_id=self.pricelist.id, minimum_age_days=30, **values)
+
+    def test_p5_empty_roles_and_forged_filters(self):
+        """P5-T01,02,63,64,67,69..74,76,78."""
+        viewer = self.service(self.viewer).with_context(allowed_company_ids=self.company.ids)
+        self.assertIsNone(viewer.get_dashboard(self.filters())['inventory'])
+        self.assertEqual(viewer.get_dashboard(self.filters())['campaign_count'], 0)
+        with self.assertRaises(AccessError): viewer.refresh_inventory(self.filters())
+        outsider = self.env['res.users'].create(dict(name='Unrelated', login='p5_unrelated',
+            group_ids=[Command.set(self.env.ref('base.group_user').ids)]))
+        with self.assertRaises(AccessError): self.service(outsider).get_dashboard(self.filters())
+        for bad in ({'company_id': self.other.id}, {'warehouse_id': self.warehouse2.id},
+                    {'pricelist_id': self.pricelist2.id}, {'company_id': [self.company.id]},
+                    {'warehouse_id': True}, {'pricelist_id': '1'}, {'minimum_age_days': -1},
+                    {'state': 'forged'}, {'sudo': True}, {'category_id': 999999999}):
+            filters = self.filters()
+            filters.update(bad)
+            with self.assertRaises((AccessError, ValidationError)):
+                viewer.get_dashboard(filters)
+
+    def test_p5_inventory_refresh_buckets_partial_and_no_mutation(self):
+        """P5-T04,06,09..16,18,20..24,33,91,92."""
+        q = self.quant(qty=30, days=100, reserved_quantity=10)
+        self.quant(qty=80, days=200)
+        broken = self.env['product.product'].create(dict(name='Invalid cost item', is_storable=True,
+            standard_price=0, list_price=100, taxes_id=[Command.clear()]))
+        self.quant(product=broken, qty=10)
+        unknown = self.env['product.product'].create(dict(name='Unknown age item', is_storable=True,
+            standard_price=10, list_price=100, taxes_id=[Command.clear()]))
+        self.quant(product=unknown, in_date=False, qty=4)
+        before = {m: self.env[m].search_count([]) for m in ('stock.move', 'account.move', 'mail.activity')}
+        data = self.service().refresh_inventory(self.filters())
+        inv = data['inventory']
+        self.assertTrue(inv)
+        self.assertEqual(inv['aging_cost'], 6000)
+        self.assertEqual(inv['available_cost'], 6040)
+        self.assertEqual(inv['eligible_cost'], 0)  # weighted age triggers 30%, blocked at cost 60
+        self.assertEqual(inv['cost_exceptions'], 1)
+        self.assertEqual(inv['unknown_count'], 1)
+        buckets = {b['key']: b['value'] for b in inv['buckets']}
+        self.assertEqual(buckets['91_180'], 1200)
+        self.assertEqual(buckets['181_365'], 4800)
+        self.assertEqual(buckets['unknown'], 40)
+        line = self.env['gt.markdown.inventory.line'].search([('snapshot_id', '=', inv['id']), ('product_id', '=', self.product.id)])
+        self.assertEqual(line.reserved_qty, 10)
+        self.assertEqual(line.bucket_91_180_qty, 20)
+        self.assertEqual(line.bucket_181_365_qty, 80)
+        self.assertEqual(q.quantity, 30)
+        self.assertEqual(q.reserved_quantity, 10)
+        self.assertEqual(before, {m: self.env[m].search_count([]) for m in before})
+        for age, expected in ((0,'0_30'),(30,'0_30'),(31,'31_60'),(60,'31_60'),(61,'61_90'),
+                              (90,'61_90'),(91,'91_180'),(180,'91_180'),(181,'181_365'),(365,'181_365'),(366,'366_plus'),(None,'unknown')):
+            self.assertEqual(bucket(age), expected)
+
+    def test_p5_refresh_failure_retention_and_staleness(self):
+        """P5-T17..19: failed refresh commits failure metadata and retains successful result."""
+        self.quant()
+        service = self.service()
+        first = service.refresh_inventory(self.filters())['inventory']
+        with patch.object(ScanWizard, '_build_results', side_effect=ValidationError('controlled failure')):
+            second = service.refresh_inventory(self.filters())['inventory']
+        self.assertEqual(second['aging_cost'], 4800)
+        self.assertEqual(second['analysis_at'], first['analysis_at'])
+        self.assertTrue(second['stale'])
+        self.assertTrue(second['failure'])
+        recovered = service.refresh_inventory(self.filters())['inventory']
+        self.assertFalse(recovered['stale'])
+        self.assertFalse(recovered['failure'])
+
+    def test_p5_financial_example_historical_reconciliation_and_dedup(self):
+        """P5-T15,25..36: mandatory 13000/7300/10400 fixture, explicit immutable basis."""
+        q = self.quant()
+        b = self.env['product.product'].create(dict(name='Product B', is_storable=True,
+            standard_price=25, list_price=50, taxes_id=[Command.clear()]))
+        self.quant(product=b, qty=100)
+        c = self.campaign(product_ids=[Command.set((self.product | b).ids)])
+        c.action_submit()
+        c.with_user(self.approver).action_approve()
+        service = self.service()
+        inv = service.refresh_inventory(self.filters())['inventory']
+        data = service.get_dashboard(self.filters())
+        totals = data['estimates']
+        expected = dict(total_original_retail_value=13000, total_inventory_cost=7300,
+            total_estimated_clearance_revenue=10400, total_estimated_gross_profit=3100,
+            total_estimated_markdown_value=2600, original_profit=5700, profit_reduction=2600,
+            original_margin=43.846153846, proposed_margin=29.807692307, margin_reduction=14.038461538)
+        for key, value in expected.items():
+            self.assertAlmostEqual(totals[key], value, places=6)
+            self.assertAlmostEqual(c['report_'+key], value, places=6)
+        self.assertEqual(inv['aging_cost'], 7300)
+        self.product.standard_price = 70
+        q.quantity = 40
+        refreshed = service.refresh_inventory(self.filters())['inventory']
+        self.assertEqual(refreshed['aging_cost'], 5300)
+        self.assertEqual(service.get_dashboard(self.filters())['estimates'], totals)
+        self.assertEqual(c.report_total_inventory_cost, 7300)
+        # A second campaign adds planning figures, never current inventory exposure.
+        self.product.standard_price = 60
+        self.campaign(product_ids=[Command.set(b.ids)])
+        self.assertEqual(service.get_dashboard(self.filters())['inventory']['aging_cost'], 5300)
+        evidence = dict(expected=expected, actual=totals, initial_aging_cost=inv['aging_cost'],
+            refreshed_aging_cost=refreshed['aging_cost'], approved_cost=c.report_total_inventory_cost)
+        (Path(__file__).resolve().parents[1]/'.test/phase5-financial.json').write_text(json.dumps(evidence, indent=2))
+
+    def test_p5_filters_dates_scope_and_drilldowns(self):
+        """P5-T03..08,37..39,44..47,50,60,65,66,75,77,78,84."""
+        self.quant()
+        c = self.submitted()
+        self.assertEqual(self.service(self.planner).get_dashboard(self.filters())['queues']['pending']['count'], 0)
+        manager = self.service(self.approver).with_context(allowed_company_ids=self.company.ids)
+        self.assertEqual(manager.get_dashboard(self.filters())['queues']['pending']['count'], 1)
+        f = self.filters(state='draft')
+        self.assertEqual(manager.get_dashboard(f)['campaign_count'], 0)
+        f = self.filters(period_from=fields.Datetime.to_string(c.date_end))
+        self.assertEqual(manager.get_dashboard(f)['campaign_count'], 1)  # inclusive overlap
+        f['period_from'] = fields.Datetime.to_string(c.date_end+timedelta(seconds=1))
+        self.assertEqual(manager.get_dashboard(f)['campaign_count'], 0)
+        self.assertEqual(manager.get_dashboard(self.filters(category_id=self.root.id))['campaign_count'], 1)
+        action = manager.drilldown(self.filters(), 'pending')
+        self.assertEqual(self.env[action['res_model']].with_user(self.approver).search(action['domain']), c.with_user(self.approver))
+        with self.assertRaises(ValidationError): manager.drilldown(self.filters(), 'res.users')
+        with self.assertRaises(AccessError): c.action_approve()
+        with self.assertRaises(AccessError): c.action_publish()
+        for _ in range(2): manager.get_dashboard(self.filters())
+        self.assertEqual(manager.get_dashboard(self.filters())['states'][1]['count'], 1)
+
+    def test_p5_publication_exceptions_lifecycle_and_integrity(self):
+        """P5-T40..43,45..47,51..59,61,62: existing protected business services."""
+        self.quant()
+        c = self.approved().with_user(self.approver)
+        c.action_publish()
+        service = self.service(self.approver).with_context(allowed_company_ids=self.company.ids)
+        data = service.get_dashboard(self.filters())
+        self.assertEqual({r['key']:r['count'] for r in data['states']}['scheduled'], 1)
+        self.assertEqual(data['queues']['starting']['count'], 1)
+        line = c.publication_ids.publication_line_ids
+        self.product.standard_price = 70
+        c.action_check_publication_integrity()
+        data = service.get_dashboard(self.filters())
+        self.assertEqual(data['margin_count'], 1)
+        self.assertEqual(line.approved_unit_cost, 60)
+        self.assertEqual(line.approved_fixed_price, 80)
+        self.assertEqual(line.current_gross_margin, 12.5)
+        self.assertEqual(line.report_margin_shortfall, 12.5)
+        self.assertTrue(line.report_margin_violation)
+        action = service.drilldown(self.filters(), 'margin')
+        self.assertEqual(self.env[action['res_model']].search_count(action['domain']), 1)
+        activities = self.env['mail.activity'].search_count([])
+        for _ in range(2): service.get_dashboard(self.filters())
+        self.assertEqual(self.env['mail.activity'].search_count([]), activities)
+        with self.assertRaises(AccessError): c.publication_ids.exception_ids.write({'resolved_at': fields.Datetime.now()})
+        with self.assertRaises(AccessError): c.audit_ids.write({'reason': 'forged'})
+        # Raw SQL simulates outside-ORM native-rule damage, as Phase 4 does.
+        rid = line.generated_pricelist_item_id.id
+        self.env.cr.execute('UPDATE product_pricelist_item SET fixed_price=81 WHERE id=%s', [rid])
+        self.env.invalidate_all()
+        c.action_check_publication_integrity()
+        self.assertGreater(service.get_dashboard(self.filters())['integrity_count'], 0)
+        self.env.cr.execute('UPDATE product_pricelist_item SET fixed_price=80 WHERE id=%s', [rid])
+        self.env.invalidate_all()
+        self.product.standard_price = 60
+        c.action_check_publication_integrity()
+        self.assertEqual(service.get_dashboard(self.filters())['margin_count'], 0)
+        c.action_cancel_published('Controlled reporting cancellation')
+        data = service.get_dashboard(self.filters())
+        self.assertEqual({r['key']:r['count'] for r in data['states']}['cancelled'], 1)
+        self.assertEqual(data['queues']['starting']['count'], 0)
+
+    def test_p5_snapshot_guards_native_export_and_company_isolation(self):
+        """P5-T62,68..74,76..78,85: no unrestricted custom export endpoint."""
+        self.quant()
+        data = self.service().refresh_inventory(self.filters())
+        snapshot = self.env['gt.markdown.inventory.snapshot'].browse(data['inventory']['id'])
+        for records in (snapshot, snapshot.line_ids):
+            with self.assertRaises(AccessError): records.with_user(self.planner).write({'id': records[:1].id})
+            with self.assertRaises(AccessError): records.with_user(self.planner).unlink()
+        viewer_lines = snapshot.line_ids.with_user(self.viewer)
+        # Group removal is explicit: base.group_user may imply native export permission.
+        self.viewer.write({'group_ids': [Command.unlink(self.env.ref('base.group_allow_export').id)]})
+        with self.assertRaises(AccessError): viewer_lines.export_data(['product_id', 'aging_cost_value'])
+        self.viewer.write({'group_ids': [Command.link(self.env.ref('base.group_allow_export').id)]})
+        exported = viewer_lines.export_data(['product_id', 'company_id', 'currency_id', 'uom_id', 'analysis_at', 'aging_cost_value'])
+        self.assertEqual(len(exported['datas']), 1)
+        self.assertIn(4800, exported['datas'][0])
+        # Company B uses a different currency and company-dependent shared-product cost.
+        eur = self.env.ref('base.EUR')
+        self.other.currency_id = eur
+        self.pricelist2.currency_id = eur
+        self.product.with_company(self.other).standard_price = 45
+        self.quant(qty=10, location=self.warehouse2.lot_stock_id)
+        f = dict(company_id=self.other.id, warehouse_id=self.warehouse2.id,
+                 pricelist_id=self.pricelist2.id, minimum_age_days=30)
+        b = self.service().refresh_inventory(f)
+        self.assertEqual(b['currency'], 'EUR')
+        self.assertEqual(b['inventory']['aging_cost'], 450)
+        a = self.service().get_dashboard(self.filters())
+        self.assertEqual(a['inventory']['aging_cost'], 4800)
+        restricted = self.service(self.viewer).with_context(allowed_company_ids=self.company.ids)
+        with self.assertRaises(AccessError): restricted.get_dashboard(f)
+        self.assertEqual(self.env['gt.markdown.inventory.line'].with_user(self.viewer).with_context(
+            allowed_company_ids=self.company.ids).search_count([('company_id','=',self.other.id)]), 0)
+

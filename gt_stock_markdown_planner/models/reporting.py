@@ -61,6 +61,12 @@ class InventorySnapshot(models.Model):
     def unlink(self):
         raise AccessError(_('Inventory analysis cannot be deleted manually.'))
 
+    @api.model
+    def _cleanup_reporting_snapshots(self):
+        # Refreshable analysis only; no relation from approval/publication evidence.
+        old = self.search([('write_date', '<', fields.Datetime.now()-timedelta(days=30))], limit=200)
+        super(InventorySnapshot, old).unlink()
+
 
 class InventoryLine(models.Model):
     _name = 'gt.markdown.inventory.line'
@@ -84,9 +90,7 @@ class InventoryLine(models.Model):
     for name in ('total_warehouse_available_qty', 'reserved_qty', 'eligible_aging_qty', 'unknown_age_qty',
                  'oldest_estimated_age_days', 'weighted_average_age_days', 'estimated_unit_cost',
                  'suggested_discount_pct', 'minimum_margin_pct'):
-        locals()[name] = fields.Float(aggregator=False if name in (
-            'estimated_unit_cost', 'weighted_average_age_days', 'oldest_estimated_age_days',
-            'suggested_discount_pct', 'minimum_margin_pct') else 'sum')
+        locals()[name] = fields.Float(aggregator=False)
     for name in ('available_cost_value', 'aging_cost_value', 'eligible_cost_value'):
         locals()[name] = fields.Monetary()
     for name in BUCKETS:
@@ -120,7 +124,7 @@ class CampaignAnalytics(models.Model):
         locals()['report_' + name] = fields.Float(
             string='Estimated ' + name.removeprefix('total_').replace('_', ' ').title(),
             compute='_compute_report_financials', store=True,
-            aggregator=False if 'margin' in name else 'sum')
+            aggregator=False)
     del name
 
     def _report_rows(self):
@@ -154,6 +158,38 @@ class PublicationMarginReport(models.Model):
             line.report_margin_shortfall = max(0, line.current_margin_floor-line.current_gross_margin)
             line.report_margin_violation = any(not e.resolved_at and e.exception_key == 'margin:%s' % line.id
                                                for e in line.publication_id.exception_ids)
+
+
+class PublicationExceptionReport(models.Model):
+    _inherit = 'gt.markdown.publication.exception'
+    report_severity = fields.Selection([('critical', 'Critical'), ('warning', 'Warning'), ('information', 'Information')],
+                                       compute='_compute_exception_reporting')
+    report_campaign_id = fields.Many2one(related='publication_id.campaign_id')
+    report_reviewer_id = fields.Many2one(related='publication_id.campaign_id.approved_by_id')
+    report_product_id = fields.Many2one('product.product', compute='_compute_exception_reporting')
+    report_next_action = fields.Char(compute='_compute_exception_reporting')
+
+    @api.depends('exception_key', 'publication_id.publication_line_ids')
+    def _compute_exception_reporting(self):
+        for e in self:
+            margin = e.exception_key.startswith(('margin:', 'cost:'))
+            e.report_severity = 'warning' if margin else 'critical'
+            e.report_next_action = (_('Open campaign and review current cost and margin. Approved price remains unchanged.') if margin
+                else _('Open campaign and run Check Publication Integrity. Review pricing conflicts or cancel through the protected workflow.'))
+            parts = e.exception_key.split(':')
+            line_id = int(parts[-1]) if len(parts)==2 and parts[-1].isdigit() else 0
+            line = e.publication_id.publication_line_ids.filtered(lambda l: l.id==line_id)
+            e.report_product_id = line.product_id
+
+
+class PublicationIntegrityReport(models.Model):
+    _inherit = 'gt.markdown.publication'
+    report_observed_rule_count = fields.Integer(compute='_compute_observed_rules')
+
+    @api.depends('publication_line_ids.generated_pricelist_item_id')
+    def _compute_observed_rules(self):
+        for publication in self:
+            publication.report_observed_rule_count = len(publication.publication_line_ids.generated_pricelist_item_id)
 
 
 class Dashboard(models.AbstractModel):
@@ -304,6 +340,8 @@ class Dashboard(models.AbstractModel):
 
     def _data(self, filters):
         campaigns = self.env['gt.markdown.campaign'].search(self._campaign_domain(filters))
+        if any(c.currency_id != self.env.company.currency_id for c in campaigns):
+            raise ValidationError(_('Historical campaigns use a different currency. Narrow the report scope; currency conversion is not supported.'))
         rows = []
         categories = self.env['product.category']
         if filters.get('category_id'):

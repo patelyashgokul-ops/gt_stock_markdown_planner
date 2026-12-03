@@ -8,7 +8,7 @@
     'depends': ['stock', 'sale_management', 'mail', 'web'],
     'data': ['security/groups.xml', 'security/ir.access.csv',
              'views/policy_views.xml', 'views/scan_views.xml', 'views/campaign_views.xml',
-             'views/publication_views.xml', 'data/publication_cron.xml', 'views/reporting_views.xml'],
+             'views/publication_views.xml', 'data/publication_cron.xml', 'views/reporting_views.xml', 'data/reporting_cron.xml'],
     'assets': {'web.assets_backend': [
         'gt_stock_markdown_planner/static/src/js/markdown_dashboard.js',
         'gt_stock_markdown_planner/static/src/xml/markdown_dashboard.xml',
