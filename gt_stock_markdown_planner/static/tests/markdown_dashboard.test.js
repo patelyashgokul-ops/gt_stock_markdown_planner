@@ -65,3 +65,20 @@ test("P5 dashboard: company switching clears amounts and incompatible filters", 
     expect(c.state.filters.planner_id).toBe(undefined);
     expect(c.state.filters.period_from).toBe(undefined);
 });
+test("P5 dashboard: changing filters cannot queue a duplicate inventory refresh", async () => {
+    const scan = deferred();
+    let calls = 0;
+    const c = controller({ call: (_model, method) => {
+        calls++;
+        return method === 'refresh_inventory' ? scan.promise : Promise.resolve({ scope: 'new' });
+    } });
+    const pending = MarkdownDashboard.prototype.load.call(c,true);
+    await MarkdownDashboard.prototype.load.call(c,false);
+    expect(c.state.refreshing).toBe(true);
+    await MarkdownDashboard.prototype.load.call(c,true);
+    expect(calls).toBe(2);
+    scan.resolve({ scope: 'old' });
+    await pending;
+    expect(c.state.refreshing).toBe(false);
+    expect(c.state.data.scope).toBe('new');
+});

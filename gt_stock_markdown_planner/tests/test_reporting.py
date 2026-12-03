@@ -95,6 +95,12 @@ class TestReporting(TestCampaign):
         recovered = service.refresh_inventory(self.filters())['inventory']
         self.assertFalse(recovered['stale'])
         self.assertFalse(recovered['failure'])
+        zero = self.filters()
+        zero['minimum_age_days'] = 0
+        first_zero = service.refresh_inventory(zero)['inventory']
+        second_zero = service.refresh_inventory(zero)['inventory']
+        self.assertEqual(first_zero['id'],second_zero['id'])
+        self.assertEqual(second_zero['aging_cost'],4800)
 
     def test_p5_financial_example_historical_reconciliation_and_dedup(self):
         """P5-T15,25..36: mandatory 13000/7300/10400 fixture, explicit immutable basis."""

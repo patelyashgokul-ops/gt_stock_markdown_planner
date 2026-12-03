@@ -43,10 +43,11 @@ export class MarkdownDashboard extends Component {
         }
     }
     async load(refresh = false) {
-        if (refresh && this.state.refreshing) { return; }
+        if (refresh && this.refreshInFlight) { return; }
+        if (refresh) { this.refreshInFlight = true; }
         const sequence = ++this.sequence;
         this.state.loading = true;
-        this.state.refreshing = refresh;
+        this.state.refreshing = Boolean(this.refreshInFlight);
         this.state.error = "";
         try {
             const data = await this.orm.call("gt.markdown.dashboard", refresh ? "refresh_inventory" : "get_dashboard",
@@ -62,9 +63,12 @@ export class MarkdownDashboard extends Component {
                 this.state.error = _t("Unable to load this scope. Retained information is stale. Check filters and access, then retry.");
             }
         } finally {
+            if (refresh) {
+                this.refreshInFlight = false;
+                this.state.refreshing = false;
+            }
             if (sequence === this.sequence) {
                 this.state.loading = false;
-                this.state.refreshing = false;
             }
         }
     }

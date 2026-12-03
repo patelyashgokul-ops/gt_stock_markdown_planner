@@ -299,7 +299,7 @@ class Dashboard(models.AbstractModel):
         return domain
 
     def _snapshot_domain(self, filters):
-        return [(key, '=', filters.get(key) or False) for key in
+        return [(key, '=', filters[key] if key == 'minimum_age_days' else filters.get(key) or False) for key in
                 ('company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'minimum_age_days')]
 
     @api.model
