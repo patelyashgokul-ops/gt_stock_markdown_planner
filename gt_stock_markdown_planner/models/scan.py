@@ -259,7 +259,9 @@ class ScanWizard(models.TransientModel):
             line._authorize()
             current = fresh.get(line.product_id.id)
             keys = ('total_warehouse_available_qty', 'eligible_aging_qty', 'estimated_unit_cost',
-                    'original_unit_price', 'policy_id', 'policy_line_id', 'minimum_margin_pct', 'suggested_discount_pct')
+                    'original_unit_price', 'policy_id', 'policy_line_id', 'minimum_margin_pct',
+                    'suggested_discount_pct', 'policy_threshold_days', 'weighted_average_age_days',
+                    'oldest_estimated_age_days', 'uom_id')
             if not current or any(current[k] != (line[k].id if line._fields[k].type == 'many2one' else line[k]) for k in keys):
                 raise ValidationError(_('Stock, cost or policy changed. Rescan and review selections.'))
             if current['source_exception_code']:
@@ -272,7 +274,9 @@ class ScanWizard(models.TransientModel):
             current.update(amounts, proposed_discount_pct=line.proposed_discount_pct,
                            pricelist_id=self.pricelist_id.id, scan_timestamp=self.scan_timestamp,
                            calculation_basis=BASIS, policy_name=line.policy_id.name,
-                           validation_status='eligible', requires_independent_revalidation=True)
+                           result_status='eligible', validation_status='eligible', selected=True,
+                           exception_code=False, exception_message=False,
+                           requires_independent_revalidation=True)
             result.append(current)
         return result
 
@@ -302,9 +306,13 @@ class ScanLine(models.TransientModel):
     weighted_average_age_days = fields.Float(readonly=True)
     for _field in ('suggested_discount_pct', 'minimum_margin_pct', 'maximum_allowed_discount_pct',
                    'original_gross_margin_pct', 'proposed_gross_margin_pct', 'estimated_margin_reduction'):
-        locals()[_field] = fields.Float(readonly=True, digits=(16, 4))
+        locals()[_field] = fields.Float(readonly=True)
     proposed_discount_pct = fields.Float()
-    for _field in MONEY:
+    # Cost may have sub-currency precision: Monetary would round it on ORM insertion,
+    # changing a later manual recalculation's margin floor. Preserve native cost precision.
+    estimated_unit_cost = fields.Float(readonly=True)
+    original_unit_price = fields.Float(readonly=True)
+    for _field in MONEY[2:]:
         locals()[_field] = fields.Monetary(readonly=True)
     for _bucket in BUCKETS:
         locals()['bucket_' + _bucket + '_qty'] = fields.Float(readonly=True, digits='Product Unit')
