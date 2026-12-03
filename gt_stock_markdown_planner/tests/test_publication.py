@@ -391,6 +391,7 @@ class TestPublication(TestCampaign):
         r=self.env['product.pricelist.item'].create({'pricelist_id':self.pricelist.id,'applied_on':'0_product_variant',
             'product_id':third.id,'compute_price':'fixed','fixed_price':90})
         r.fixed_price=85
+        self.pricelist.write({'active':True,'currency_id':self.pricelist.currency_id.id,'company_id':self.company.id})
         with self.assertRaises(ValidationError),self.cr.savepoint(): r.product_id=self.product
         with self.assertRaises(ValidationError),self.cr.savepoint(): self.pricelist.active=False
         with self.assertRaises(ValidationError),self.cr.savepoint(): self.pricelist.unlink()

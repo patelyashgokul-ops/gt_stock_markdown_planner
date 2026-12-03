@@ -34,11 +34,11 @@ OWNERSHIP = {'gt_markdown_managed', 'gt_markdown_campaign_id', 'gt_markdown_publ
 class PricelistItem(models.Model):
     _inherit = 'product.pricelist.item'
 
-    gt_markdown_managed = fields.Boolean(readonly=True, copy=False, index=True)
-    gt_markdown_campaign_id = fields.Many2one('gt.markdown.campaign', readonly=True, copy=False, ondelete='restrict', groups='gt_stock_markdown_planner.group_markdown_viewer')
-    gt_markdown_publication_id = fields.Many2one('gt.markdown.publication', readonly=True, copy=False, ondelete='restrict', index=True, groups='gt_stock_markdown_planner.group_markdown_viewer')
-    gt_markdown_publication_line_id = fields.Many2one('gt.markdown.publication.line', readonly=True, copy=False, ondelete='restrict', index=True, groups='gt_stock_markdown_planner.group_markdown_viewer')
-    gt_markdown_reference = fields.Char(readonly=True, copy=False, groups='gt_stock_markdown_planner.group_markdown_viewer')
+    gt_markdown_managed = fields.Boolean(string='Managed by Stock Markdown Planner', readonly=True, copy=False, index=True)
+    gt_markdown_campaign_id = fields.Many2one('gt.markdown.campaign', string='Markdown Campaign', readonly=True, copy=False, ondelete='restrict', groups='gt_stock_markdown_planner.group_markdown_viewer')
+    gt_markdown_publication_id = fields.Many2one('gt.markdown.publication', string='Publication', readonly=True, copy=False, ondelete='restrict', index=True, groups='gt_stock_markdown_planner.group_markdown_viewer')
+    gt_markdown_publication_line_id = fields.Many2one('gt.markdown.publication.line', string='Publication Product', readonly=True, copy=False, ondelete='restrict', index=True, groups='gt_stock_markdown_planner.group_markdown_viewer')
+    gt_markdown_reference = fields.Char(string='Publication Reference', readonly=True, copy=False, groups='gt_stock_markdown_planner.group_markdown_viewer')
     _markdown_line_unique = models.Constraint('UNIQUE(gt_markdown_publication_line_id)', 'One generated rule per publication product.')
 
     def _check_markdown_conflicts(self):
@@ -108,7 +108,10 @@ class Pricelist(models.Model):
             raise AccessError(_('Internal transaction counter.'))
         if {'company_id', 'currency_id', 'active'} & vals.keys():
             lock_pricelists(self.env, self.ids)
-            self._protect_markdown_configuration()
+            changed = self.filtered(lambda record: any(
+                (record[key].id if record._fields[key].type == 'many2one' else record[key]) != value
+                for key, value in vals.items() if key in {'company_id', 'currency_id', 'active'}))
+            changed._protect_markdown_configuration()
         return super().write(vals)
 
     def unlink(self):
