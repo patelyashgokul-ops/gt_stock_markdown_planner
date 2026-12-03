@@ -240,12 +240,14 @@ class ReportingCompanyCurrency(models.Model):
                 # Only existence in our own cache table is inspected, after native
                 # company write authorization. No costs or counts are disclosed.
                 # The table may not exist yet during a fresh registry setup.
-                self.env.cr.execute("SELECT to_regclass('gt_markdown_inventory_snapshot')")
-                if self.env.cr.fetchone()[0]:
-                    self.env['gt.markdown.inventory.snapshot'].flush_model(['company_id'])
-                    self.env.cr.execute(SQL('SELECT 1 FROM gt_markdown_inventory_snapshot WHERE company_id IN %s LIMIT 1', tuple(changed.ids)))
-                    if self.env.cr.fetchone():
-                        raise UserError(_('Company currency cannot change while saved markdown inventory analyses exist. Keep the reporting currency stable; ask your administrator to review analysis retention before reconfiguring currency.'))
+                for model in ('gt.markdown.inventory.snapshot', 'gt.markdown.campaign'):
+                    table = self.env[model]._table
+                    self.env.cr.execute('SELECT to_regclass(%s)', [table])
+                    if self.env.cr.fetchone()[0]:
+                        self.env[model].flush_model(['company_id'])
+                        self.env.cr.execute(SQL('SELECT 1 FROM %s WHERE company_id IN %s LIMIT 1', SQL.identifier(table), tuple(changed.ids)))
+                        if self.env.cr.fetchone():
+                            raise UserError(_('Company currency cannot change while markdown campaigns or saved inventory analyses exist. Keep reporting currencies stable; use a separate company for a different currency.'))
         return super().write(values)
 
 
@@ -415,7 +417,8 @@ class Dashboard(models.AbstractModel):
         for campaign in campaigns:
             rows.extend(r for r in campaign._report_rows() if not categories or r.get('category_id') in categories.ids)
         estimates = aggregate(rows)
-        now, soon = fields.Datetime.now(), fields.Datetime.now()+timedelta(days=7)
+        now = fields.Datetime.now()
+        soon = now+timedelta(days=7)
         state_counts = dict.fromkeys(dict(STATES), 0)
         for c in campaigns:
             state_counts[c.state] += 1
@@ -473,7 +476,8 @@ class Dashboard(models.AbstractModel):
         scoped, filters = self._scope(filters)
         domain = scoped._campaign_domain(filters)
         model = 'gt.markdown.campaign'
-        now, soon = fields.Datetime.now(), fields.Datetime.now()+timedelta(days=7)
+        now = fields.Datetime.now()
+        soon = now+timedelta(days=7)
         if target in dict(STATES):
             domain += [('state', '=', target)]
         elif target == 'pending':

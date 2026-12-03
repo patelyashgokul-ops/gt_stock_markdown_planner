@@ -490,9 +490,11 @@ class TestReporting(TestCampaign):
     def test_p5_company_currency_cannot_relabel_saved_analysis(self):
         """A live company-currency edit must never relabel an older inventory value."""
         self.quant()
-        self.service().refresh_inventory(self.filters())
+        self.campaign()
         original = self.company.currency_id
         alternative = self.env.ref('base.EUR') if original!=self.env.ref('base.EUR') else self.env.ref('base.USD')
+        with self.assertRaises(UserError): self.company.currency_id=alternative
+        self.service().refresh_inventory(self.filters())
         with self.assertRaises(UserError): self.company.currency_id=alternative
         self.assertEqual(self.company.currency_id,original)
         # New companies without reporting evidence can still be configured normally.
