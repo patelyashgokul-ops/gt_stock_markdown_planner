@@ -57,6 +57,66 @@ class TestPublication(TestCampaign):
         self.assertEqual(q.reserved_quantity,0)
         self.assertEqual(counts,{m:self.env[m].search_count([]) for m in counts})
 
+    def test_p4_end_to_end_margin_revision_conflict_publication_cancel(self):
+        """Full Phase 1 -> 4 scenario, including an initially invalid scanner suggestion."""
+        q=self.quant(days=190)
+        stock=(q.quantity,q.reserved_quantity)
+        counts={m:self.env[m].search_count([]) for m in ('stock.move','account.move','account.move.line')}
+        w,line=self.scan()
+        self.assertEqual(line.result_status,'margin')
+        self.assertEqual(line.proposed_unit_price,70)
+        line.proposed_discount_pct=20
+        line.selected=True
+        c=self.env['gt.markdown.campaign'].with_user(self.planner).browse(w.action_create_campaign()['res_id'])
+        c.write(self.dates())
+        self.planner.group_ids=[Command.link(self.env.ref('gt_stock_markdown_planner.group_markdown_approver').id)]
+        c.action_submit()
+        with self.assertRaises(AccessError) as error: c.action_approve()
+        self.assertIn('Independent review required',str(error.exception))
+        self.planner.group_ids=[Command.unlink(self.env.ref('gt_stock_markdown_planner.group_markdown_approver').id)]
+        c=c.with_user(self.approver)
+        c.action_approve()
+        revision=c.approval_snapshot_id
+        digest=revision.digest
+        c._publication_preflight()
+        conflict=self.env['product.pricelist.item'].create({'pricelist_id:self.pricelist.id,'product_id':self.product.id,
+            'applied_on':'0_product_variant','compute_price':'fixed','fixed_price':90,'date_start':c.date_start,'date_end':c.date_end})
+        with self.assertRaises(ValidationError): c.action_publish()
+        self.assertFalse(c.publication_ids)
+        self.assertEqual(c.state,'approved')
+        conflict.unlink()
+        c.action_publish()
+        p=c.publication_ids
+        before=self.pricelist._get_product_price(self.product,1,date=c.date_start-timedelta(seconds=1))
+        during=self.pricelist._get_product_price(self.product,1000,date=c.date_start)
+        after=self.pricelist._get_product_price(self.product,1,date=c.date_end+timedelta(seconds=1))
+        self.assertEqual((before,during,after),(100,80,100))
+        with patch('odoo.fields.Datetime.now',return_value=c.date_start):
+            self.env['gt.markdown.campaign']._cron_reconcile_publications()
+        self.assertEqual(c.state,'active')
+        self.product.standard_price=70
+        c.action_check_publication_integrity()
+        self.assertEqual(p.publication_line_ids.current_gross_margin,12.5)
+        self.assertEqual(p.publication_line_ids.approved_fixed_price,80)
+        self.assertEqual(p.publication_line_ids.approved_unit_cost,60)
+        c.action_cancel_published('Manager cancelled after current cost increased')
+        cancelled=self.pricelist._get_product_price(self.product,1,date=c.date_start)
+        self.assertEqual(cancelled,100)
+        self.assertEqual(c.approval_snapshot_id,revision)
+        self.assertEqual(revision.digest,digest)
+        self.assertEqual(self.product.list_price,100)
+        self.assertEqual((q.quantity,q.reserved_quantity),stock)
+        self.assertEqual(counts,{m:self.env[m].search_count([]) for m in counts})
+        self.assertEqual((c.total_inventory_cost,c.total_estimated_clearance_revenue,c.total_estimated_gross_profit,c.total_estimated_markdown_value),(4800,6400,1600,1600))
+        events=c.audit_ids.mapped('event_type')
+        for event in ('approved','publication_completed','active_status_observed','current_margin_violation','published_offer_cancelled'):
+            self.assertEqual(events.count(event),1)
+        result={'result':'pass','before_offer':before,'during_offer':during,'after_expiry':after,'after_cancellation':cancelled,
+                'current_margin_after_cost_70':p.publication_line_ids.current_gross_margin,'historical_cost':60,'approved_price':80,
+                'inventory_cost':4800,'clearance_revenue':6400,'gross_profit':1600,'markdown_value':1600,
+                'stock_and_accounting_unchanged':True,'independent_self_approval_rejected':True,'audit_events':events}
+        (Path(__file__).resolve().parents[1]/'.test/phase4-e2e.json').write_text(json.dumps(result,indent=2))
+
     def test_p4_roles_and_evidence(self):
         """P4-T08,62,71..76,94..98,102: all ORM entry points remain guarded."""
         self.quant()
