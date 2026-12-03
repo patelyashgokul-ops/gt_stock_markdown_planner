@@ -564,6 +564,23 @@ class TestPublication(TestCampaign):
         self.assertEqual(pub.integrity_status,'healthy')
         self.assertTrue(pub.exception_ids.resolved_at)
 
+    def test_p4_exception_recipient_role_revocation(self):
+        self.quant()
+        c=self.published()
+        self.product.standard_price=70
+        c.action_check_publication_integrity()
+        self.assertEqual(c.workflow_activity_ids.user_id,self.approver)
+        self.approver.group_ids=[Command.set([self.env.ref('base.group_user').id])]
+        c=c.with_user(self.admin)
+        c.action_check_publication_integrity()
+        self.assertEqual(c.workflow_activity_ids.user_id,self.admin)
+        activity_ids=c.workflow_activity_ids.ids
+        c.action_check_publication_integrity()
+        self.assertEqual(c.workflow_activity_ids.ids,activity_ids)
+        self.assertEqual(c.approved_by_id,self.approver)
+        c.action_cancel_published('Authorized current manager cancelled offer')
+        self.assertEqual(c.state,'cancelled')
+
     def test_p4_missed_active_interval_and_repeat_cron(self):
         """P4-T56,57: observed Scheduled -> Expired creates no invented Active event."""
         self.quant()

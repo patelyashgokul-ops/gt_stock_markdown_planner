@@ -155,9 +155,12 @@ class Publication(models.Model):
         for e in unresolved.filtered(lambda e: e.exception_key not in found):
             evidence_write(e, {'resolved_at': now, 'last_checked_at': now})
             c._audit('exception_resolved', reason=e.summary)
-        if found and (not c.workflow_activity_ids or not unresolved):
-            c._close_activities()
-            c._activity(c.approved_by_id, 'Review markdown publication exceptions: ' + self.publication_reference)
+        if found:
+            reviewer = c._notification_reviewer()
+            if not c.workflow_activity_ids or not unresolved or c.workflow_activity_ids.sudo().user_id != reviewer:
+                c._close_activities()
+                if reviewer:
+                    c._activity(reviewer, 'Review markdown publication exceptions: ' + self.publication_reference)
         elif not found and unresolved:
             c._close_activities()
         evidence_write(self, {'integrity_status': 'attention' if found else 'healthy',
@@ -216,6 +219,17 @@ class PublicationException(models.Model):
 class CampaignPublication(models.Model):
     _inherit = 'gt.markdown.campaign'
     publication_ids = fields.One2many('gt.markdown.publication', 'campaign_id', readonly=True)
+
+    def _notification_reviewer(self):
+        """Never assign a new exception to a retired or no-longer-authorized manager."""
+        self.ensure_one()
+        self._scope()
+        approved = self.approved_by_id.sudo()
+        if approved.active and self.company_id in approved.company_ids and approved.has_group('gt_stock_markdown_planner.group_markdown_approver'):
+            return approved
+        return self.env['res.users'].sudo().search([('active', '=', True), ('share', '=', False),
+            ('company_ids', 'in', self.company_id.ids), ('all_group_ids', 'in',
+             self.env.ref('gt_stock_markdown_planner.group_markdown_approver').ids)], order='id', limit=1)
 
     def _assert_unpublished(self):
         super()._assert_unpublished()
@@ -358,7 +372,8 @@ class CampaignPublication(models.Model):
             evidence_write(p, {'integrity_status': 'attention' if remaining else 'healthy',
                 'last_exception_summary': '\n'.join(remaining.mapped('summary')) or False, 'last_integrity_check_at': now})
             self._close_activities()
-            if self.planner_id.active and self.company_id in self.planner_id.company_ids:
+            if (self.planner_id.active and self.company_id in self.planner_id.company_ids
+                    and self.planner_id.has_group('gt_stock_markdown_planner.group_markdown_viewer')):
                 self._activity(self.planner_id, 'Published markdown offer cancelled: ' + p.publication_reference)
         return True
 
@@ -403,8 +418,11 @@ class CampaignPublication(models.Model):
                             company_id=p.company_id.id, exception_key='technical', summary=summary,
                             first_detected_at=now, last_checked_at=now))
                         c._audit('integrity_check_failed', reason=summary)
+                    reviewer = c._notification_reviewer()
+                    if not exception or c.workflow_activity_ids.sudo().user_id != reviewer:
                         c._close_activities()
-                        c._activity(c.approved_by_id, 'Technical publication integrity review: ' + p.publication_reference)
+                        if reviewer:
+                            c._activity(reviewer, 'Technical publication integrity review: ' + p.publication_reference)
                     evidence_write(p, {'integrity_status': 'attention', 'last_integrity_check_at': fields.Datetime.now(),
                         'last_exception_summary': summary})
             if self.env.context.get('cron_id') and not self.env['ir.cron']._commit_progress(1):
