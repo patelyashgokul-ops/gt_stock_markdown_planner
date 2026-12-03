@@ -156,11 +156,16 @@ class ScanWizard(models.TransientModel):
         products = w.env['product.product'].browse(list(grouped))
         # Dedicated empty pricelist is the supported deterministic baseline. Reject *all* existing
         # rules, including inactive-date/quantity rules: subsequent sale quantities must not change it.
-        pricing_rules = bool(w.pricelist_id.item_ids)
+        from .pricing import applies
+        all_rules = w.env['product.pricelist.item'].search([('pricelist_id', '=', w.pricelist_id.id)])
         normal = products._price_compute('list_price', company=w.company_id, currency=w.currency_id, date=timestamp)
-        native = {} if pricing_rules else w.pricelist_id._compute_price_rule(products, 1, date=timestamp)
+        native = w.pricelist_id._compute_price_rule(products, 1, date=timestamp)
         policy_cache, values = {}, []
         for product in products:
+            # Dated managed offers and expired history do not change the catalog
+            # baseline. Publication separately checks its exact approved interval.
+            pricing_rules = any(applies(r, product) and not r.gt_markdown_managed
+                and (not r.date_end or r.date_end >= timestamp) for r in all_rules)
             errors, buckets = {}, dict.fromkeys(BUCKETS, 0.0)
             total = eligible = unknown = weighted = oldest = 0.0
             uom = product.uom_id
@@ -201,7 +206,8 @@ class ScanWizard(models.TransientModel):
             price, cost = normal[product.id], product.standard_price
             if product.cost_currency_id != w.currency_id:
                 errors['cost'] = 'Unsupported cost currency basis.'
-            if not pricing_rules and (native[product.id][1] or abs(native[product.id][0] - price) > 1e-9):
+            native_rule = w.env['product.pricelist.item'].browse(native[product.id][1])
+            if not pricing_rules and not native_rule.gt_markdown_managed and (native[product.id][1] or abs(native[product.id][0] - price) > 1e-9):
                 errors['pricing'] = 'Native pricelist baseline differs from normal catalog price.'
             vals = dict(wizard_id=w.id, company_id=w.company_id.id, warehouse_id=w.warehouse_id.id,
                         product_id=product.id, currency_id=w.currency_id.id, uom_id=uom.id,

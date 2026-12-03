@@ -1,0 +1,9 @@
+<odoo noupdate="1">
+ <record id="cron_publication_lifecycle" model="ir.cron">
+  <field name="name">Stock Markdown: Reconcile Published Offers</field>
+  <field name="model_id" ref="model_gt_markdown_campaign"/>
+  <field name="state">code</field><field name="code">model._cron_reconcile_publications()</field>
+  <field name="user_id" ref="base.user_root"/>
+  <field name="interval_number">15</field><field name="interval_type">minutes</field>
+ </record>
+</odoo>
