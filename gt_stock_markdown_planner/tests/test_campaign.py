@@ -99,8 +99,9 @@ class TestCampaign(MarkdownCase):
         with self.assertRaises(AccessError):
             w.with_user(self.admin).action_create_campaign()
         q.quantity = 70
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ValidationError) as changed:
             w.action_create_campaign()
+        self.assertIn(self.product.name, str(changed.exception))
         self.assertFalse(self.env['gt.markdown.campaign'].search([('creator_id', '=', self.planner.id)]))
 
     def test_same_second_rescan_uses_current_basis_in_origin(self):

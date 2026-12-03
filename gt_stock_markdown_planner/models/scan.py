@@ -276,20 +276,22 @@ class ScanWizard(models.TransientModel):
         result = []
         for line in selected:
             line._authorize()
+            label = line.product_id.display_name if line.product_id.has_access('read') else _('Variant #%s', line.product_id.id)
             current = fresh.get(line.product_id.id)
             keys = ('total_warehouse_available_qty', 'eligible_aging_qty', 'estimated_unit_cost',
                     'original_unit_price', 'policy_id', 'policy_line_id', 'minimum_margin_pct',
                     'suggested_discount_pct', 'policy_threshold_days', 'weighted_average_age_days',
                     'oldest_estimated_age_days', 'uom_id', 'source_basis_hash')
             if not current or any(current[k] != (line[k].id if line._fields[k].type == 'many2one' else line[k]) for k in keys):
-                raise ValidationError(_('Stock, cost or policy changed. Rescan and review selections.'))
+                raise ValidationError(_('%s: stock, cost or policy changed. Rescan and review selections.', label))
             if current['source_exception_code']:
-                raise ValidationError(_('Current stock or pricing validation failed. Rescan.'))
+                raise ValidationError(_('%s: current stock or pricing validation failed: %s. Rescan.', label, current['source_exception_message']))
             amounts, errors = financial(current['original_unit_price'], current['estimated_unit_cost'],
                                         line.proposed_discount_pct, current['minimum_margin_pct'],
                                         current['eligible_aging_qty'], self.currency_id)
             if errors or line.result_status != 'eligible':
-                raise ValidationError(_('Selected proposal is no longer eligible.'))
+                raise ValidationError(_('%s: selected proposal is no longer eligible: %s. Rescan or revise its discount.', label,
+                    '; '.join(errors.values()) or line.exception_message))
             current.update(amounts, proposed_discount_pct=line.proposed_discount_pct,
                            pricelist_id=self.pricelist_id.id, scan_timestamp=self.scan_timestamp,
                            calculation_basis=BASIS, policy_name=line.policy_id.name,
