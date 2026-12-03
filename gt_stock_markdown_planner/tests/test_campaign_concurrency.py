@@ -87,7 +87,7 @@ class TestCampaignConcurrency(TransactionCase):
             campaign = env['gt.markdown.campaign'].browse(f['campaigns'][0])
             self.assertEqual(len(campaign.line_ids.filtered(lambda line: line.product_id.id == product_id)), 1)
             self.assertEqual(len(campaign.audit_ids.filtered(lambda event:
-                event.event_type == 'product_added' and event.product_id.id == product_id)), 1)
+                event.event_type == 'product_added' and event.affected_product_id.id == product_id)), 1)
 
     def test_p5_first_inventory_refresh_and_currency_change_serialize(self):
         """First analysis and company-currency reconfiguration cannot cross in flight."""
