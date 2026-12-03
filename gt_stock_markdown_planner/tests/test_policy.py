@@ -97,7 +97,7 @@ class TestPolicy(MarkdownCase):
             self.env.flush_all()
 
     def test_concurrent_uniqueness(self):
-        # Independent transactions against a committed private company.
+        # Independent transactions against the dedicated test database main company.
         with self.registry.cursor() as cr:
             env = api.Environment(cr, SUPERUSER_ID, {})
             cid = env.ref('base.main_company').id
@@ -105,10 +105,11 @@ class TestPolicy(MarkdownCase):
         started = threading.Event()
         results = []
         contender_cursor = self.registry.cursor()
+        contender_env = api.Environment(contender_cursor, SUPERUSER_ID, {'allowed_company_ids':[cid]})
         def contender():
             try:
                 with contender_cursor as cr:
-                    env = api.Environment(cr, SUPERUSER_ID, {'allowed_company_ids':[cid]})
+                    env = contender_env
                     started.set()
                     env['gt.markdown.policy'].create({'name':'Contender','company_id':cid,'active':True,
                         'line_ids':[Command.create({'minimum_age_days':0})]})
