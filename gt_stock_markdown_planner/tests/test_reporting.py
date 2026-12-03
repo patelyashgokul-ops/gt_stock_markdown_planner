@@ -39,7 +39,8 @@ class TestReporting(TestCampaign):
         for bad in ({'company_id': self.other.id}, {'warehouse_id': self.warehouse2.id},
                     {'pricelist_id': self.pricelist2.id}, {'company_id': [self.company.id]},
                     {'warehouse_id': True}, {'pricelist_id': '1'}, {'minimum_age_days': -1},
-                    {'state': 'forged'}, {'sudo': True}, {'category_id': 999999999}):
+                    {'state': 'forged'}, {'state': []}, {'state': {}}, {'state': 0},
+                    {'sudo': True}, {'category_id': 999999999}):
             filters = self.filters()
             filters.update(bad)
             with self.assertRaises((AccessError, ValidationError)):

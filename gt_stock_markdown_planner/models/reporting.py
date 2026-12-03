@@ -300,7 +300,8 @@ class Dashboard(models.AbstractModel):
         if type(age) is not int or not 0 <= age <= 36500:
             raise ValidationError(_('Age threshold must be between 0 and 36500 days.'))
         filters.update(company_id=company.id, minimum_age_days=age)
-        if filters.get('state') and filters['state'] not in dict(STATES):
+        state = filters.get('state')
+        if state is not None and state is not False and state != '' and (not isinstance(state,str) or state not in dict(STATES)):
             raise ValidationError(_('Unknown campaign state.'))
         for key in ('period_from', 'period_to'):
             if filters.get(key):
