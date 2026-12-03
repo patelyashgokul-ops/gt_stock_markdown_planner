@@ -1,0 +1,382 @@
+"""Single-company reporting. Refreshable stock evidence is separate from approvals.
+
+No reporting method elevates access. Private ORM insertion bypasses only the
+public immutable-output guard and still checks ACLs and company record rules.
+"""
+import logging
+from datetime import timedelta
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError, UserError
+from .campaign import PREFIX, STATES, SUMMARY
+from .calculation import BUCKETS, STATUSES, finite
+from .scan import BASIS
+
+_logger = logging.getLogger(__name__)
+TOTALS = tuple(SUMMARY)
+BUCKET_LABELS = ('0–30 days', '31–60 days', '61–90 days', '91–180 days',
+                 '181–365 days', '366+ days', 'Unknown age')
+
+
+def aggregate(rows):
+    """Extend the existing financial engine's amounts; never recalculate prices."""
+    rows = [r for r in rows if r.get('validation_status') == 'eligible']
+    result = {target: sum(r.get(source, 0) for r in rows) for target, source in SUMMARY.items()}
+    retail, cost, revenue, profit = (result[k] for k in (
+        'total_original_retail_value', 'total_inventory_cost',
+        'total_estimated_clearance_revenue', 'total_estimated_gross_profit'))
+    result.update(original_profit=retail-cost,
+        original_margin=(retail-cost)/retail*100 if retail else 0,
+        proposed_margin=profit/revenue*100 if revenue else 0,
+        profit_reduction=retail-cost-profit)
+    result['margin_reduction'] = result['original_margin']-result['proposed_margin']
+    return result
+
+
+class InventorySnapshot(models.Model):
+    _name = 'gt.markdown.inventory.snapshot'
+    _description = 'Latest Inventory Analysis for a Reporting Scope'
+    _rec_name = 'warehouse_id'
+    _order = 'analysis_at desc, id desc'
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    warehouse_id = fields.Many2one('stock.warehouse', required=True, index=True)
+    pricelist_id = fields.Many2one('product.pricelist', required=True, index=True)
+    category_id = fields.Many2one('product.category')
+    minimum_age_days = fields.Integer(required=True)
+    scope_key = fields.Char(required=True, index=True)
+    analysis_at = fields.Datetime(index=True)
+    failed_at = fields.Datetime()
+    failure_message = fields.Char()
+    calculation_basis = fields.Text(default=BASIS)
+    currency_id = fields.Many2one(related='company_id.currency_id')
+    line_ids = fields.One2many('gt.markdown.inventory.line', 'snapshot_id')
+    _scope_unique = models.Constraint('UNIQUE(scope_key)', 'One latest result per analysis scope.')
+
+    @api.model_create_multi
+    def create(self, values):
+        raise AccessError(_('Use Refresh Inventory Analysis to generate reporting data.'))
+
+    def write(self, values):
+        raise AccessError(_('Inventory analysis can only be changed by a verified refresh.'))
+
+    def unlink(self):
+        raise AccessError(_('Inventory analysis cannot be deleted manually.'))
+
+
+class InventoryLine(models.Model):
+    _name = 'gt.markdown.inventory.line'
+    _description = 'Quant-based Estimated Stock Age / Estimated Current Product Cost Value'
+    _rec_name = 'product_id'
+    snapshot_id = fields.Many2one('gt.markdown.inventory.snapshot', required=True, ondelete='cascade', index=True)
+    company_id = fields.Many2one(related='snapshot_id.company_id', store=True, index=True)
+    warehouse_id = fields.Many2one(related='snapshot_id.warehouse_id', store=True, index=True)
+    currency_id = fields.Many2one(related='snapshot_id.currency_id')
+    analysis_at = fields.Datetime(related='snapshot_id.analysis_at', store=True)
+    calculation_basis = fields.Text(related='snapshot_id.calculation_basis')
+    product_id = fields.Many2one('product.product', required=True, index=True)
+    internal_reference = fields.Char(related='product_id.default_code')
+    category_id = fields.Many2one('product.category', index=True)
+    policy_id = fields.Many2one('gt.markdown.policy', index=True)
+    uom_id = fields.Many2one('uom.uom', required=True)
+    result_status = fields.Selection(STATUSES, index=True)
+    exception_code = fields.Char()
+    exception_message = fields.Text()
+    valid_cost = fields.Boolean()
+    for name in ('total_warehouse_available_qty', 'reserved_qty', 'eligible_aging_qty', 'unknown_age_qty',
+                 'oldest_estimated_age_days', 'weighted_average_age_days', 'estimated_unit_cost',
+                 'suggested_discount_pct', 'minimum_margin_pct'):
+        locals()[name] = fields.Float(aggregator=False if name in (
+            'estimated_unit_cost', 'weighted_average_age_days', 'oldest_estimated_age_days',
+            'suggested_discount_pct', 'minimum_margin_pct') else 'sum')
+    for name in ('available_cost_value', 'aging_cost_value', 'eligible_cost_value'):
+        locals()[name] = fields.Monetary()
+    for name in BUCKETS:
+        locals()['bucket_' + name + '_qty'] = fields.Float(aggregator=False)
+    del name
+
+    @api.model_create_multi
+    def create(self, values):
+        raise AccessError(_('Analysis lines are generated by a stock refresh.'))
+
+    def write(self, values):
+        raise AccessError(_('Analysis lines cannot be edited.'))
+
+    def unlink(self):
+        raise AccessError(_('Analysis lines cannot be deleted manually.'))
+
+
+class CampaignAnalytics(models.Model):
+    _inherit = 'gt.markdown.campaign'
+
+    for name in TOTALS + ('original_profit', 'original_margin', 'proposed_margin', 'profit_reduction', 'margin_reduction'):
+        locals()['report_' + name] = fields.Float(
+            string='Estimated ' + name.removeprefix('total_').replace('_', ' ').title(),
+            compute='_compute_report_financials', store=True,
+            aggregator=False if 'margin' in name else 'sum')
+    del name
+
+    def _report_rows(self):
+        self.ensure_one()
+        self._scope()
+        # Approval evidence remains authoritative even after expiry/cancellation.
+        if self.approval_snapshot_id:
+            self.approval_snapshot_id.check_access('read')
+            return self.approval_snapshot_id.payload['lines']
+        return [line._payload() for line in self.line_ids]
+
+    @api.depends('approval_snapshot_id', 'line_ids.validation_status',
+                 *['line_ids.' + source for source in SUMMARY.values()])
+    def _compute_report_financials(self):
+        for campaign in self:
+            data = aggregate(campaign._report_rows())
+            for name, value in data.items():
+                campaign['report_' + name] = value
+
+
+class Dashboard(models.AbstractModel):
+    _name = 'gt.markdown.dashboard'
+    _description = 'Authorized Stock Markdown Reporting Service'
+
+    @api.model
+    def _scope(self, filters):
+        if not self.env.user.has_group(PREFIX + 'group_markdown_viewer'):
+            raise AccessError(_('Markdown reporting requires the Viewer role.'))
+        allowed = {'company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'planner_id',
+                   'state', 'period_from', 'period_to', 'minimum_age_days'}
+        if not isinstance(filters, dict) or set(filters)-allowed:
+            raise ValidationError(_('Unsupported reporting filters.'))
+        filters = dict(filters)
+        for key in ('company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'planner_id'):
+            if filters.get(key) is not None and filters.get(key) is not False:
+                if type(filters[key]) is not int or filters[key] <= 0:
+                    raise ValidationError(_('Record identifiers must be positive integers.'))
+        company = self.env['res.company'].browse(filters.get('company_id') or self.env.company.id)
+        if company not in self.env.companies or company not in self.env.user.company_ids:
+            raise AccessError(_('Select one authorized company.'))
+        company.check_access('read')
+        scoped = self.with_context({}, allowed_company_ids=company.ids).with_company(company)
+        for key, model in (('warehouse_id', 'stock.warehouse'), ('pricelist_id', 'product.pricelist'),
+                           ('category_id', 'product.category'), ('planner_id', 'res.users')):
+            if filters.get(key):
+                record = scoped.env[model].browse(filters[key]).exists()
+                if not record:
+                    raise ValidationError(_('A reporting filter no longer exists.'))
+                record.check_access('read')
+                if key != 'planner_id' and record.company_id and record.company_id != company:
+                    raise AccessError(_('Filter belongs to another company.'))
+                if key in ('warehouse_id', 'pricelist_id') and (not record.active or record.company_id != company):
+                    raise ValidationError(_('Select an active company-owned warehouse and pricelist.'))
+                if key == 'pricelist_id' and record.currency_id != company.currency_id:
+                    raise ValidationError(_('Reporting requires company-currency pricing.'))
+                if key == 'planner_id' and company not in record.company_ids:
+                    raise AccessError(_('Planner is outside the selected company.'))
+        age = filters.get('minimum_age_days', 30)
+        if type(age) is not int or not 0 <= age <= 36500:
+            raise ValidationError(_('Age threshold must be between 0 and 36500 days.'))
+        filters.update(company_id=company.id, minimum_age_days=age)
+        if filters.get('state') and filters['state'] not in dict(STATES):
+            raise ValidationError(_('Unknown campaign state.'))
+        for key in ('period_from', 'period_to'):
+            if filters.get(key):
+                try:
+                    value = fields.Datetime.to_datetime(filters[key])
+                    if value.tzinfo:
+                        raise ValueError()
+                    filters[key] = fields.Datetime.to_string(value)
+                except (ValueError, TypeError, AttributeError):
+                    raise ValidationError(_('Offer period must use UTC server datetimes.')) from None
+        if filters.get('period_from') and filters.get('period_to') and filters['period_from'] > filters['period_to']:
+            raise ValidationError(_('Offer period end must follow its start.'))
+        return scoped, filters
+
+    def _campaign_domain(self, filters):
+        domain = [('company_id', '=', filters['company_id'])]
+        for key in ('warehouse_id', 'pricelist_id', 'planner_id', 'state'):
+            if filters.get(key):
+                domain.append((key, '=', filters[key]))
+        if filters.get('category_id'):
+            domain.append(('line_ids.category_id', 'child_of', filters['category_id']))
+        if filters.get('period_from'):
+            domain.append(('date_end', '>=', filters['period_from']))
+        if filters.get('period_to'):
+            domain.append(('date_start', '<=', filters['period_to']))
+        return domain
+
+    def _snapshot_domain(self, filters):
+        return [(key, '=', filters.get(key) or False) for key in
+                ('company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'minimum_age_days')]
+
+    @api.model
+    def filter_options(self, company_id=None):
+        scoped, filters = self._scope({'company_id': company_id})
+        company = scoped.env.company
+        def options(model, domain):
+            return [{'id': r.id, 'name': r.display_name} for r in scoped.env[model].search(domain, limit=500)]
+        return dict(company_id=company.id,
+            companies=[{'id': c.id, 'name': c.name} for c in self.env.companies],
+            warehouses=options('stock.warehouse', [('company_id', '=', company.id)]),
+            pricelists=options('product.pricelist', [('company_id', '=', company.id), ('currency_id', '=', company.currency_id.id)]),
+            categories=options('product.category', [('company_id', 'in', [False, company.id])]),
+            planners=options('res.users', [('company_ids', 'in', company.id), ('share', '=', False)]),
+            states=[{'id': s, 'name': label} for s, label in STATES],
+            can_refresh=self.env.user.has_group(PREFIX+'group_markdown_planner'))
+
+    @api.model
+    def refresh_inventory(self, filters):
+        scoped, filters = self._scope(filters)
+        if not self.env.user.has_group(PREFIX+'group_markdown_planner'):
+            raise AccessError(_('Only Markdown Planners may refresh stock analysis.'))
+        if not filters.get('warehouse_id') or not filters.get('pricelist_id'):
+            raise ValidationError(_('Select a warehouse and analysis pricelist before refreshing inventory.'))
+        # ACL/record rules are retained, including stock.quant and product cost access.
+        for model in ('stock.quant', 'product.product', 'gt.markdown.inventory.snapshot', 'gt.markdown.inventory.line'):
+            scoped.env[model].check_access('read')
+        snapshots = scoped.env['gt.markdown.inventory.snapshot']
+        snapshot = snapshots.search(scoped._snapshot_domain(filters), limit=1)
+        scope_key = '/'.join(str(filters.get(k) or 0) for k in
+                             ('company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'minimum_age_days'))
+        if not snapshot:
+            snapshot = super(InventorySnapshot, snapshots).create(dict(
+                company_id=filters['company_id'], warehouse_id=filters['warehouse_id'],
+                pricelist_id=filters['pricelist_id'], category_id=filters.get('category_id'),
+                minimum_age_days=filters['minimum_age_days'], scope_key=scope_key))
+        try:
+            with self.env.cr.savepoint():
+                wizard = scoped.env['gt.markdown.scan.wizard'].create(dict(
+                    company_id=filters['company_id'], warehouse_id=filters['warehouse_id'],
+                    pricelist_id=filters['pricelist_id'], minimum_age_days=filters['minimum_age_days'],
+                    category_ids=[(6, 0, [filters['category_id']] if filters.get('category_id') else [])]))
+                now = fields.Datetime.now()
+                values = wizard._build_results(now)
+                lines = scoped.env['gt.markdown.inventory.line']
+                data = []
+                for value in values:
+                    clean = {k: v for k, v in value.items() if k in lines._fields and k not in ('company_id', 'warehouse_id', 'currency_id')}
+                    cost = value['estimated_unit_cost']
+                    valid = finite(cost) and cost > 0 and 'cost' not in (value.get('exception_code') or '').split(',')
+                    clean.update(snapshot_id=snapshot.id, valid_cost=valid,
+                        category_id=scoped.env['product.product'].browse(value['product_id']).categ_id.id,
+                        available_cost_value=cost*value['total_warehouse_available_qty'] if valid else 0,
+                        aging_cost_value=cost*value['eligible_aging_qty'] if valid else 0,
+                        eligible_cost_value=cost*value['eligible_aging_qty'] if valid and value['result_status']=='eligible' else 0)
+                    data.append(clean)
+                super(InventoryLine, snapshot.line_ids).unlink()
+                if data:
+                    super(InventoryLine, lines).create(data)
+                super(InventorySnapshot, snapshot).write(dict(analysis_at=now, failed_at=False, failure_message=False))
+                wizard.unlink()
+        except (AccessError, ValidationError, UserError):
+            super(InventorySnapshot, snapshot).write(dict(failed_at=fields.Datetime.now(),
+                failure_message=_('Stock analysis failed. Check stock access, policy, cost and pricing configuration, then retry.')))
+        except Exception:
+            _logger.exception('Inventory reporting refresh failed for company %s', filters['company_id'])
+            super(InventorySnapshot, snapshot).write(dict(failed_at=fields.Datetime.now(),
+                failure_message=_('Stock analysis is unavailable. Ask your administrator to review the server log, then retry.')))
+        return scoped.get_dashboard(filters)
+
+    @api.model
+    def get_dashboard(self, filters):
+        scoped, filters = self._scope(filters)
+        return scoped._data(filters)
+
+    def _data(self, filters):
+        campaigns = self.env['gt.markdown.campaign'].search(self._campaign_domain(filters))
+        rows = []
+        categories = self.env['product.category']
+        if filters.get('category_id'):
+            categories = categories.search([('id', 'child_of', filters['category_id'])])
+        for campaign in campaigns:
+            rows.extend(r for r in campaign._report_rows() if not categories or r.get('category_id') in categories.ids)
+        estimates = aggregate(rows)
+        now, soon = fields.Datetime.now(), fields.Datetime.now()+timedelta(days=7)
+        state_counts = dict.fromkeys(dict(STATES), 0)
+        for c in campaigns:
+            state_counts[c.state] += 1
+        queue_domains = {
+            'starting': [('state', '=', 'scheduled'), ('date_start', '>', now), ('date_start', '<=', soon)],
+            'expiring': [('state', 'in', ['scheduled', 'active']), ('date_start', '<=', now), ('date_end', '>=', now), ('date_end', '<=', soon)],
+            'unpublished': [('state', '=', 'approved'), ('date_start', '>=', now), ('date_start', '<=', soon)],
+            'pending': [('can_review', '=', True)],
+            'revision': [('state', '=', 'rejected')],
+        }
+        queues = {}
+        ids = set(campaigns.ids)
+        for key, domain in queue_domains.items():
+            records = self.env['gt.markdown.campaign'].search(self._campaign_domain(filters)+domain)
+            queues[key] = dict(count=len(records), records=[dict(id=c.id, name=c.display_name,
+                start=fields.Datetime.to_string(c.date_start), end=fields.Datetime.to_string(c.date_end),
+                submitted=fields.Datetime.to_string(c.submission_date), planner=c.planner_id.display_name,
+                product_count=c.total_product_count, revenue=c.report_total_estimated_clearance_revenue,
+                profit=c.report_total_estimated_gross_profit, margin=c.report_proposed_margin,
+                waiting_hours=(now-c.submission_date).total_seconds()/3600 if c.submission_date else 0)
+                for c in records[:10]])
+        exceptions = self.env['gt.markdown.publication.exception'].search([
+            ('publication_id.campaign_id', 'in', list(ids)), ('resolved_at', '=', False)])
+        margin = exceptions.filtered(lambda e: e.exception_key.startswith('margin:'))
+        integrity = exceptions - margin
+        snapshot = self.env['gt.markdown.inventory.snapshot'].search(self._snapshot_domain(filters), limit=1)
+        inventory = None
+        if snapshot and snapshot.analysis_at:
+            lines = snapshot.line_ids
+            inventory = dict(id=snapshot.id, analysis_at=fields.Datetime.to_string(snapshot.analysis_at),
+                stale=bool(snapshot.failed_at or now-snapshot.analysis_at > timedelta(hours=24)),
+                failure=snapshot.failure_message, minimum_age_days=snapshot.minimum_age_days,
+                calculation_basis=snapshot.calculation_basis,
+                available_cost=sum(lines.mapped('available_cost_value')),
+                aging_cost=sum(lines.mapped('aging_cost_value')), eligible_cost=sum(lines.mapped('eligible_cost_value')),
+                eligible_count=len(lines.filtered(lambda l: l.result_status=='eligible')),
+                blocked_count=len(lines.filtered(lambda l: l.result_status not in ('eligible', 'no_markdown'))),
+                unknown_count=len(lines.filtered(lambda l: l.unknown_age_qty > 0)),
+                cost_exceptions=len(lines.filtered(lambda l: not l.valid_cost)),
+                buckets=[dict(key=b, label=label, value=sum(l['bucket_'+b+'_qty']*l.estimated_unit_cost for l in lines if l.valid_cost))
+                         for b, label in zip(BUCKETS, BUCKET_LABELS)])
+        mismatches = []
+        for c in campaigns.filtered(lambda c: c.state in ('scheduled', 'active', 'expired')):
+            effective = 'scheduled' if now < c.date_start else ('expired' if now > c.date_end else 'active')
+            if effective != c.state:
+                mismatches.append(dict(id=c.id, name=c.display_name, stored=c.state, effective=effective))
+        return dict(filters=filters, currency_id=self.env.company.currency_id.id, currency=self.env.company.currency_id.name,
+            states=[dict(key=s, label=label, count=state_counts[s]) for s, label in STATES],
+            estimates=estimates, inventory=inventory, inventory_failure=snapshot.failure_message if snapshot else False,
+            queues=queues, margin_count=len(margin), integrity_count=len(integrity),
+            mismatches=mismatches[:10], mismatch_count=len(mismatches), campaign_count=len(campaigns))
+
+    @api.model
+    def drilldown(self, filters, target):
+        scoped, filters = self._scope(filters)
+        domain = scoped._campaign_domain(filters)
+        model = 'gt.markdown.campaign'
+        now, soon = fields.Datetime.now(), fields.Datetime.now()+timedelta(days=7)
+        if target in dict(STATES):
+            domain += [('state', '=', target)]
+        elif target == 'pending':
+            domain += [('can_review', '=', True)]
+        elif target == 'starting':
+            domain += [('state', '=', 'scheduled'), ('date_start', '>', now), ('date_start', '<=', soon)]
+        elif target == 'expiring':
+            domain += [('state', 'in', ['scheduled', 'active']), ('date_start', '<=', now), ('date_end', '>=', now), ('date_end', '<=', soon)]
+        elif target == 'unpublished':
+            domain += [('state', '=', 'approved'), ('date_start', '>=', now), ('date_start', '<=', soon)]
+        elif target == 'revision':
+            domain += [('state', '=', 'rejected')]
+        elif target in ('margin', 'integrity'):
+            campaigns = scoped.env[model].search(domain)
+            model = 'gt.markdown.publication.exception'
+            domain = [('publication_id.campaign_id', 'in', campaigns.ids), ('resolved_at', '=', False),
+                      ('exception_key', '=like' if target=='margin' else 'not like', 'margin:%')]
+        elif target in ('inventory', 'eligible_inventory', 'stock_exceptions'):
+            snapshot = scoped.env['gt.markdown.inventory.snapshot'].search(scoped._snapshot_domain(filters), limit=1)
+            model = 'gt.markdown.inventory.line'
+            domain = [('snapshot_id', 'in', snapshot.ids)]
+            if target == 'eligible_inventory':
+                domain += [('result_status', '=', 'eligible')]
+            if target == 'stock_exceptions':
+                domain += [('result_status', 'not in', ['eligible', 'no_markdown'])]
+        elif target == 'campaign_exceptions':
+            campaigns = scoped.env[model].search(domain)
+            model = 'gt.markdown.campaign.line'
+            domain = [('campaign_id', 'in', campaigns.ids), ('validation_status', '!=', 'eligible')]
+        elif target != 'campaigns':
+            raise ValidationError(_('Unsupported dashboard navigation target.'))
+        scoped.env[model].check_access('read')
+        return dict(type='ir.actions.act_window', name=_('Markdown reporting records'), res_model=model,
+            view_mode='list,form', domain=domain, context={'allowed_company_ids': [filters['company_id']]})

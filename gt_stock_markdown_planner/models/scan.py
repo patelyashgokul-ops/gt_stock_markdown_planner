@@ -212,6 +212,7 @@ class ScanWizard(models.TransientModel):
             vals = dict(wizard_id=w.id, company_id=w.company_id.id, warehouse_id=w.warehouse_id.id,
                         product_id=product.id, currency_id=w.currency_id.id, uom_id=uom.id,
                         available_qty=eligible, total_warehouse_available_qty=total, eligible_aging_qty=eligible,
+                        reserved_qty=sum(q.reserved_quantity for q in grouped[product.id] if finite(q.reserved_quantity)),
                         unknown_age_qty=unknown, oldest_estimated_age_days=oldest, weighted_average_age_days=average,
                         policy_id=policy.id, policy_line_id=rule.id, policy_threshold_days=rule.minimum_age_days if rule else 0,
                         suggested_discount_pct=rule.suggested_discount_pct if rule else 0,
@@ -330,6 +331,7 @@ class ScanLine(models.TransientModel):
         locals()[_field] = fields.Float(readonly=True, digits='Product Unit')
     oldest_estimated_age_days = fields.Integer(readonly=True)
     weighted_average_age_days = fields.Float(readonly=True)
+    reserved_qty = fields.Float(readonly=True, digits='Product Unit')
     for _field in ('suggested_discount_pct', 'minimum_margin_pct', 'maximum_allowed_discount_pct',
                    'original_gross_margin_pct', 'proposed_gross_margin_pct', 'estimated_margin_reduction'):
         locals()[_field] = fields.Float(readonly=True)
