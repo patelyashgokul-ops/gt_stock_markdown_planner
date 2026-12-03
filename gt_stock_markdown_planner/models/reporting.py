@@ -112,8 +112,8 @@ class InventoryLine(models.Model):
 class CampaignAnalytics(models.Model):
     _inherit = 'gt.markdown.campaign'
     report_exception_count = fields.Integer(string='Current Proposal / Publication Exceptions', compute='_compute_reporting_exceptions')
-    report_publication_at = fields.Datetime(compute='_compute_publication_metadata', store=True, index=True)
-    report_publisher_id = fields.Many2one('res.users', compute='_compute_publication_metadata', store=True)
+    report_publication_at = fields.Datetime(compute='_compute_publication_metadata', compute_sudo=False, store=True, index=True)
+    report_publisher_id = fields.Many2one('res.users', compute='_compute_publication_metadata', compute_sudo=False, store=True)
 
     @api.depends('publication_ids.published_at', 'publication_ids.published_by_id')
     def _compute_publication_metadata(self):
@@ -131,7 +131,7 @@ class CampaignAnalytics(models.Model):
     for name in TOTALS + ('original_profit', 'original_margin', 'proposed_margin', 'profit_reduction', 'margin_reduction'):
         locals()['report_' + name] = fields.Float(
             string='Estimated ' + name.removeprefix('total_').replace('_', ' ').title(),
-            compute='_compute_report_financials', store=True,
+            compute='_compute_report_financials', compute_sudo=False, store=True,
             aggregator=False)
     del name
 
