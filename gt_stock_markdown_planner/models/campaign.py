@@ -20,7 +20,7 @@ SUMMARY = {'total_inventory_cost': 'inventory_cost_value', 'total_original_retai
     'total_estimated_markdown_value': 'estimated_markdown_value'}
 COMPARE = QUANTITIES + ('estimated_unit_cost', 'original_unit_price', 'policy_id', 'policy_line_id',
     'minimum_margin_pct', 'suggested_discount_pct', 'policy_threshold_days', 'uom_id', 'category_id',
-    'currency_rounding', 'source_exception_code')
+    'currency_rounding', 'source_exception_code', 'source_basis_hash')
 
 
 def canonical(data):
@@ -571,6 +571,7 @@ class CampaignLine(models.Model):
     exception_message = fields.Text(readonly=True)
     source_exception_code = fields.Char(readonly=True)
     source_exception_message = fields.Text(readonly=True)
+    source_basis_hash = fields.Char(readonly=True)
     planner_notes = fields.Text()
     manual_discount = fields.Boolean(compute='_compute_manual')
     _product_unique = models.Constraint('UNIQUE(campaign_id, product_id)', 'One line per product variant per campaign.')
@@ -584,7 +585,7 @@ class CampaignLine(models.Model):
     def _values(self, data):
         values = {k: data[k] for k in MEASURES if k in data}
         values.update({k: data.get(k) for k in ('product_id', 'company_id', 'warehouse_id', 'currency_id', 'uom_id',
-            'policy_id', 'policy_line_id', 'scan_timestamp', 'calculation_timestamp', 'source_exception_code', 'source_exception_message')})
+            'policy_id', 'policy_line_id', 'scan_timestamp', 'calculation_timestamp', 'source_exception_code', 'source_exception_message', 'source_basis_hash')})
         p = self.env['product.product'].browse(data['product_id'])
         values.update(product_tmpl_id=p.product_tmpl_id.id, category_id=p.categ_id.id,
             product_name_snapshot=p.display_name, product_reference_snapshot=p.default_code,
@@ -611,7 +612,7 @@ class CampaignLine(models.Model):
             'product_name_snapshot', 'product_reference_snapshot', 'category_name_snapshot', 'uom_name_snapshot',
             'policy_name_snapshot', 'policy_threshold_snapshot', 'suggested_discount_snapshot', 'minimum_margin_snapshot',
             'scan_timestamp', 'calculation_timestamp', 'validation_status', 'exception_code', 'exception_message',
-            'currency_rounding', 'planner_notes')
+            'currency_rounding', 'planner_notes', 'source_basis_hash')
         out = {}
         for k in names:
             value = self[k]
@@ -760,3 +761,14 @@ class ReasonWizard(models.TransientModel):
             raise AccessError(_('This reason wizard belongs to another user.'))
         self.campaign_id._reason_action(self.operation, self.reason)
         return {'type': 'ir.actions.act_window_close'}
+
+
+class ScanOrigin(models.Model):
+    _name = 'gt.markdown.scan.origin'
+    _inherit = 'gt.markdown.immutable'
+    _description = 'Durable Markdown Scan Request'
+    campaign_id = fields.Many2one('gt.markdown.campaign', required=True, ondelete='restrict')
+    company_id = fields.Many2one('res.company', required=True, ondelete='restrict', index=True)
+    user_id = fields.Many2one('res.users', required=True, ondelete='restrict')
+    token = fields.Char(required=True)
+    _token_unique = models.Constraint('UNIQUE(token)', 'This validated selection was already applied.')

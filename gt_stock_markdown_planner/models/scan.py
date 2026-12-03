@@ -215,6 +215,14 @@ class ScanWizard(models.TransientModel):
                         source_exception_code=','.join(errors), source_exception_message='\n'.join(errors.values()))
             for name, qty in buckets.items():
                 vals['bucket_' + name + '_qty'] = qty
+            # Receipt provenance detects changed stock-age evidence without treating
+            # a write_date or ordinary passage of time as a material change.
+            vals['source_basis_hash'] = hashlib.sha256(json.dumps({
+                'category': product.categ_id.id, 'uom': product.uom_id.id,
+                'quant_dates': sorted((q.id, q.location_id.id, fields.Datetime.to_string(q.in_date)) for q in grouped[product.id]),
+                'tax_basis': sorted((t.id, t.price_include) for t in taxes),
+                'rounding': w.currency_id.rounding,
+            }, sort_keys=True).encode()).hexdigest()
             calculated, financial_errors = financial(price, cost, vals['proposed_discount_pct'], vals['minimum_margin_pct'], eligible, w.currency_id)
             errors.update(financial_errors)
             vals.update(calculated)
@@ -269,7 +277,7 @@ class ScanWizard(models.TransientModel):
             keys = ('total_warehouse_available_qty', 'eligible_aging_qty', 'estimated_unit_cost',
                     'original_unit_price', 'policy_id', 'policy_line_id', 'minimum_margin_pct',
                     'suggested_discount_pct', 'policy_threshold_days', 'weighted_average_age_days',
-                    'oldest_estimated_age_days', 'uom_id')
+                    'oldest_estimated_age_days', 'uom_id', 'source_basis_hash')
             if not current or any(current[k] != (line[k].id if line._fields[k].type == 'many2one' else line[k]) for k in keys):
                 raise ValidationError(_('Stock, cost or policy changed. Rescan and review selections.'))
             if current['source_exception_code']:
@@ -331,6 +339,7 @@ class ScanLine(models.TransientModel):
     exception_message = fields.Text(readonly=True)
     source_exception_code = fields.Char(readonly=True)
     source_exception_message = fields.Text(readonly=True)
+    source_basis_hash = fields.Char(readonly=True)
     calculation_timestamp = fields.Datetime(readonly=True)
 
     @api.model

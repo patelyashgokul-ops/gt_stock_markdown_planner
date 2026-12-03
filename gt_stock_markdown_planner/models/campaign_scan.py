@@ -2,7 +2,7 @@ import hashlib
 from odoo import fields, models, _
 from odoo.exceptions import ValidationError, UserError
 from .scan import ScanWizard
-from .campaign import CampaignLine, canonical
+from .campaign import CampaignLine, Immutable, canonical
 
 
 class CampaignScan(models.TransientModel):
@@ -23,7 +23,7 @@ class CampaignScan(models.TransientModel):
             token = hashlib.sha256(canonical(dict(wizard=self.id, scan=fields.Datetime.to_string(self.scan_timestamp),
                 selected=[(v['product_id'], v['proposed_discount_pct']) for v in proposals])).encode()).hexdigest()
             campaigns = self.env['gt.markdown.campaign']
-            previous = campaigns.with_context(active_test=False).search([('origin_token', '=', token)], limit=1)
+            previous = self.env['gt.markdown.scan.origin'].search([('token', '=', token)], limit=1).campaign_id
             if previous:
                 return self._campaign_action(previous)
             campaign = self.target_campaign_id
@@ -49,6 +49,8 @@ class CampaignScan(models.TransientModel):
             lines = super(CampaignLine, lm).create([dict(lm._values(v), campaign_id=campaign.id) for v in proposals])
             for line in lines:
                 campaign._audit('product_added', product=line.product_id, after=line._payload())
+            super(Immutable, self.env['gt.markdown.scan.origin'].sudo().with_context({})).create(dict(
+                campaign_id=campaign.id, company_id=campaign.company_id.id, user_id=self.env.uid, token=token))
             return self._campaign_action(campaign)
 
     def _campaign_action(self, campaign):
