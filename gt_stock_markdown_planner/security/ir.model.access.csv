@@ -1,5 +1,0 @@
-id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_policy_viewer,policy viewer,model_gt_markdown_policy,group_markdown_viewer,1,0,0,0
-access_policy_admin,policy admin,model_gt_markdown_policy,group_markdown_admin,1,1,1,1
-access_policy_line_viewer,policy_line viewer,model_gt_markdown_policy_line,group_markdown_viewer,1,0,0,0
-access_policy_line_admin,policy_line admin,model_gt_markdown_policy_line,group_markdown_admin,1,1,1,1

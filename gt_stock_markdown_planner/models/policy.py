@@ -111,7 +111,7 @@ class PolicyLine(models.Model):
     _check_company_auto = True
     _rec_name = 'minimum_age_days'
 
-    policy_id = fields.Many2one('gt.markdown.policy', required=True, ondelete='restrict', check_company=True, index=True)
+    policy_id = fields.Many2one('gt.markdown.policy', required=True, ondelete='cascade', check_company=True, index=True)
     company_id = fields.Many2one(related='policy_id.company_id', store=True, index=True)
     sequence = fields.Integer(default=10)
     minimum_age_days = fields.Integer(required=True, default=0)
@@ -162,3 +162,4 @@ class PolicyLine(models.Model):
         if not _nested.get():
             parents._validate_definition()
         return result
+

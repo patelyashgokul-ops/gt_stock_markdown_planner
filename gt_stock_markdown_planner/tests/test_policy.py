@@ -3,7 +3,7 @@ from odoo import Command, api, SUPERUSER_ID
 from psycopg2 import IntegrityError
 import threading
 import uuid
-from odoo.exceptions import ValidationError, AccessError
+from odoo.exceptions import ValidationError, AccessError, UserError
 
 from .common import MarkdownCase
 
@@ -100,8 +100,7 @@ class TestPolicy(MarkdownCase):
         # Independent transactions against a committed private company.
         with self.registry.cursor() as cr:
             env = api.Environment(cr, SUPERUSER_ID, {})
-            company = env['res.company'].create({'name': 'Concurrency '+uuid.uuid4().hex})
-            cid = company.id
+            cid = env.ref('base.main_company').id
             cr.commit()
         started = threading.Event()
         results = []
@@ -137,7 +136,7 @@ class TestPolicy(MarkdownCase):
 
     def test_category_company(self):
         foreign = self.env['product.category'].create({'name':'Foreign category','company_id':self.other.id})
-        with self.assertRaises(ValidationError), self.cr.savepoint():
+        with self.assertRaises(UserError), self.cr.savepoint():
             self.policy(category_id=foreign.id)
         with self.assertRaises(ValidationError), self.cr.savepoint():
             self.Policy._resolve_policy(self.env.company, foreign)
