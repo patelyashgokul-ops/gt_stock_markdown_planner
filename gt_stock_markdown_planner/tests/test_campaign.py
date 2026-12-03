@@ -5,6 +5,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
+from psycopg2 import IntegrityError
 from odoo import Command, fields, models
 from odoo.tests import tagged
 from odoo.exceptions import AccessError, UserError, ValidationError
@@ -77,7 +78,7 @@ class TestCampaign(MarkdownCase):
         self.assertEqual(c.line_ids.estimated_unit_cost, 60)
         with self.assertRaises(AccessError):
             c.line_ids.with_user(self.planner).create({'campaign_id': c.id, 'product_id': self.product.id, 'eligible_aging_qty': 999})
-        with self.assertRaises(Exception), self.cr.savepoint():
+        with self.assertRaises(IntegrityError), self.cr.savepoint():
             # Exercise the DB constraint separately from the stricter public create guard.
             from ..models.campaign import CampaignLine
             super(CampaignLine, c.line_ids).create(dict(c.line_ids.copy_data()[0], campaign_id=c.id))
@@ -365,7 +366,7 @@ class TestCampaign(MarkdownCase):
         line = r.payload['lines'][0]
         self.assertEqual(line['estimated_unit_cost'], 60)
         self.assertEqual(line['product_name_snapshot'], self.product.display_name)
-        original = canonical_json = json.dumps(r.payload, sort_keys=True)
+        original = json.dumps(r.payload, sort_keys=True)
         self.product.write({'standard_price': 62, 'name': 'Renamed Product'})
         self.policy_record.line_ids[:1].suggested_discount_pct = 15
         self.assertEqual(json.dumps(r.payload, sort_keys=True), original)
