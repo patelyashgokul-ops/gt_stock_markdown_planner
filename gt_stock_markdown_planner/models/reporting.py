@@ -151,7 +151,7 @@ class PublicationMarginReport(models.Model):
     report_current_floor = fields.Float(string='Last Observed Applicable Floor', related='current_margin_floor', aggregator=False)
     report_margin_shortfall = fields.Float(compute='_compute_margin_reporting', aggregator=False)
     report_margin_violation = fields.Boolean(compute='_compute_margin_reporting')
-    report_last_checked = fields.Datetime(related='publication_id.last_integrity_check_at')
+    report_last_checked = fields.Datetime(related='current_margin_checked_at')
 
     @api.depends('current_margin_floor', 'current_gross_margin', 'publication_id.exception_ids.resolved_at')
     def _compute_margin_reporting(self):

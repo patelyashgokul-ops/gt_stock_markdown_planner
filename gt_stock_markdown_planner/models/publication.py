@@ -132,7 +132,8 @@ class Publication(models.Model):
             rule = policy._resolve_rule(planned_age + elapsed_age) if policy else False
             floor = max(line.approved_minimum_margin, rule.minimum_margin_pct if rule else 0)
             margin = (line.approved_fixed_price - cost) / line.approved_fixed_price * 100 if finite(cost) and cost > 0 else 0
-            evidence_write(line, {'current_gross_margin': margin, 'current_margin_floor': floor})
+            evidence_write(line, {'current_gross_margin': margin, 'current_margin_floor': floor,
+                                  'current_margin_checked_at': now})
             if self.publication_status not in ('scheduled', 'active') or now > self.approved_date_end:
                 continue  # Historical values stay visible; current pricing exposure ended.
             if not finite(cost) or cost <= 0:
@@ -200,6 +201,7 @@ class PublicationLine(models.Model):
     current_unit_cost = fields.Float(digits=False)
     current_gross_margin = fields.Float()
     current_margin_floor = fields.Float(help='Applicable margin floor captured by the last monitoring check.')
+    current_margin_checked_at = fields.Datetime(help='Refresh current margin review to populate newly added reporting observations.')
     _product_unique = models.Constraint('UNIQUE(publication_id, product_id)', 'One publication product per variant.')
 
 
