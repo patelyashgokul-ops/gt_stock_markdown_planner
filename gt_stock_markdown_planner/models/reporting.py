@@ -329,6 +329,84 @@ class Dashboard(models.AbstractModel):
         return [(key, '=', filters[key] if key == 'minimum_age_days' else filters.get(key) or False) for key in
                 ('company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'minimum_age_days')]
 
+    def _current_input_reviews(self, campaigns, rows_by_campaign, snapshot, now):
+        """Advisory differences, never approval or an implicit stock scan.
+
+        Reuse the protected workflow's comparison and native catalog/policy APIs.
+        Only a newer successful matching stock analysis supplies quantity proof.
+        Workflow actions still perform their complete independent validation.
+        """
+        from .pricing import applies
+        candidates = campaigns.filtered(lambda c: c.state in ('draft','submitted','approved','rejected'))
+        reasons = {c.id: {_('Returned for revision.')} for c in candidates if c.state=='rejected'}
+        product_ids = list({r['product_id'] for c in candidates for r in rows_by_campaign[c.id]})
+        if not product_ids:
+            return dict(ids=sorted(reasons), records=[], unavailable=0)
+        product_model = self.env['product.product'].with_context(active_test=False)
+        if not product_model.has_access('read'):
+            return dict(ids=sorted(reasons), records=[], unavailable=len(candidates))
+        products = product_model.search([('id','in',product_ids),('company_id','in',[False,self.env.company.id]),
+                                         ('categ_id.company_id','in',[False,self.env.company.id])])
+        try:
+            products.read(['standard_price','list_price','active','sale_ok','is_storable','categ_id','uom_id'])
+            normal = products._price_compute('list_price',company=self.env.company,
+                                            currency=self.env.company.currency_id,date=now)
+        except AccessError:
+            return dict(ids=sorted(reasons), records=[], unavailable=len(candidates))
+        by_product = {p.id:p for p in products}
+        stock = {l.product_id.id:l for l in snapshot.line_ids} if snapshot and snapshot.analysis_at else {}
+        fresh = bool(snapshot and snapshot.analysis_at and not snapshot.failed_at
+                     and now-snapshot.analysis_at <= timedelta(hours=24))
+        items = self.env['product.pricelist.item']
+        ordinary = items.search([('pricelist_id','in',candidates.pricelist_id.ids),('gt_markdown_managed','=',False),
+            '|',('date_end','=',False),('date_end','>=',now)]) if items.has_access('read') else items
+        rules_by_list = {}
+        for item in ordinary:
+            rules_by_list.setdefault(item.pricelist_id.id,[]).append(item)
+        policies, unavailable = {}, set()
+        for c in candidates:
+            live = {l.product_id.id:l for l in c.line_ids}
+            found = reasons.setdefault(c.id,set())
+            for row in rows_by_campaign[c.id]:
+                if row['validation_status']!='eligible':
+                    found.add(_('Saved proposals contain a validation exception.'))
+                product = by_product.get(row['product_id'])
+                if not product:
+                    unavailable.add(c.id)
+                    continue
+                if not product.active or not product.sale_ok or not product.is_storable:
+                    found.add(_('A product is no longer available for this proposal.'))
+                current = dict(row,estimated_unit_cost=product.standard_price,
+                    original_unit_price=normal[product.id],uom_id=product.uom_id.id)
+                age = row['weighted_average_age_days']+max(0,(now-c.scan_timestamp).total_seconds()/86400) if c.scan_timestamp else row['weighted_average_age_days']
+                line = stock.get(product.id)
+                matches = fresh and snapshot.warehouse_id==c.warehouse_id and snapshot.pricelist_id==c.pricelist_id and snapshot.minimum_age_days==c.minimum_age_days
+                if matches and line and snapshot.analysis_at >= (row.get('calculation_timestamp') and fields.Datetime.to_datetime(row['calculation_timestamp']) or now):
+                    current.update({key:line[key] for key in ('eligible_aging_qty','total_warehouse_available_qty','unknown_age_qty')})
+                    age=line.weighted_average_age_days+max(0,(now-snapshot.analysis_at).total_seconds()/86400)
+                    if 'pricing' in (line.exception_code or '').split(','):
+                        found.add(_('The latest stock analysis reports an unsupported pricing configuration.'))
+                elif matches and not line and not snapshot.category_id and snapshot.analysis_at >= (row.get('calculation_timestamp') and fields.Datetime.to_datetime(row['calculation_timestamp']) or now):
+                    current.update(eligible_aging_qty=0,total_warehouse_available_qty=0,unknown_age_qty=0)
+                if product.categ_id.id not in policies:
+                    policies[product.categ_id.id]=self.env['gt.markdown.policy']._resolve_policy(self.env.company,product.categ_id)
+                policy=policies[product.categ_id.id]
+                rule=policy._resolve_rule(age) if policy else self.env['gt.markdown.policy.line']
+                current.update(policy_id=policy.id,policy_line_id=rule.id,
+                    minimum_margin_pct=rule.minimum_margin_pct if rule else 0,
+                    suggested_discount_pct=rule.suggested_discount_pct if rule else 0,
+                    policy_threshold_days=rule.minimum_age_days if rule else 0)
+                if product.id in live and live[product.id]._differences(current):
+                    found.add(_('Current product, cost, policy or reported stock inputs differ from saved calculations. Validate current data and revise through the campaign workflow.'))
+                if self.env.company.account_price_include=='tax_included' or any(applies(r,product) for r in rules_by_list.get(c.pricelist_id.id,[])):
+                    found.add(_('Current pricing configuration requires review through publication validation.'))
+            if not found: reasons.pop(c.id,None)
+        records=[dict(id=c.id,name=c.display_name,state=dict(STATES)[c.state],
+            reasons=sorted(reasons[c.id])[:3],checked_at=fields.Datetime.to_string(now),
+            analysis_at=fields.Datetime.to_string(snapshot.analysis_at) if fresh else False)
+            for c in candidates if c.id in reasons][:10]
+        return dict(ids=sorted(reasons),records=records,unavailable=len(unavailable))
+
     @api.model
     def filter_options(self, company_id=None):
         scoped, filters = self._scope({'company_id': company_id})
@@ -415,12 +493,13 @@ class Dashboard(models.AbstractModel):
         campaigns = self.env['gt.markdown.campaign'].search(self._campaign_domain(filters))
         if any(c.currency_id != self.env.company.currency_id for c in campaigns):
             raise ValidationError(_('Historical campaigns use a different currency. Narrow the report scope; currency conversion is not supported.'))
-        rows = []
+        rows, rows_by_campaign = [], {}
         categories = self.env['product.category']
         if filters.get('category_id'):
             categories = categories.search([('id', 'child_of', filters['category_id'])])
         for campaign in campaigns:
-            rows.extend(r for r in campaign._report_rows() if not categories or r.get('category_id') in categories.ids)
+            rows_by_campaign[campaign.id] = [r for r in campaign._report_rows() if not categories or r.get('category_id') in categories.ids]
+            rows.extend(rows_by_campaign[campaign.id])
         estimates = aggregate(rows)
         now = fields.Datetime.now()
         soon = now+timedelta(days=7)
@@ -450,6 +529,7 @@ class Dashboard(models.AbstractModel):
         margin = exceptions.filtered(lambda e: e.exception_key.startswith('margin:'))
         integrity = exceptions - margin
         snapshot = self.env['gt.markdown.inventory.snapshot'].search(self._snapshot_domain(filters), limit=1)
+        reviews = self._current_input_reviews(campaigns,rows_by_campaign,snapshot,now)
         inventory = None
         if snapshot and snapshot.analysis_at:
             lines = snapshot.line_ids
@@ -463,6 +543,7 @@ class Dashboard(models.AbstractModel):
                 blocked_count=len(lines.filtered(lambda l: l.result_status not in ('eligible', 'no_markdown'))),
                 unknown_count=len(lines.filtered(lambda l: l.unknown_age_qty > 0)),
                 cost_exceptions=len(lines.filtered(lambda l: not l.valid_cost)),
+                quantity_exceptions=len(lines.filtered(lambda l: 'inventory' in (l.exception_code or '').split(','))),
                 buckets=[dict(key=b, label=label, value=sum(l['bucket_'+b+'_qty']*l.estimated_unit_cost for l in lines if l.valid_cost))
                          for b, label in zip(BUCKETS, BUCKET_LABELS)])
         mismatches = []
@@ -474,6 +555,8 @@ class Dashboard(models.AbstractModel):
             states=[dict(key=s, label=label, count=state_counts[s]) for s, label in STATES],
             estimates=estimates, inventory=inventory, inventory_failure=snapshot.failure_message if snapshot else False,
             queues=queues, margin_count=len(margin), integrity_count=len(integrity),
+            requires_revision_count=len(reviews['ids']),requires_revision_ids=reviews['ids'],
+            revision_previews=reviews['records'],current_review_unavailable_count=reviews['unavailable'],
             mismatches=mismatches[:10], mismatch_count=len(mismatches), campaign_count=len(campaigns))
 
     @api.model
@@ -494,7 +577,7 @@ class Dashboard(models.AbstractModel):
         elif target == 'unpublished':
             domain += [('state', '=', 'approved'), ('date_start', '>=', now), ('date_start', '<=', soon)]
         elif target == 'revision':
-            domain += [('state', '=', 'rejected')]
+            domain = [('id','in',scoped._data(filters)['requires_revision_ids'])]
         elif target in ('margin', 'integrity'):
             campaigns = scoped.env[model].search(domain)
             model = 'gt.markdown.publication.exception'
