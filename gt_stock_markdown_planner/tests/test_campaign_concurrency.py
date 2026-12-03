@@ -20,7 +20,7 @@ def committed_fixture(registry, submitted=False, second=False):
         env = api.Environment(cr, SUPERUSER_ID, {'install_demo': True, 'no_reset_password': True})
         company = env['res.company'].create({'name': 'P3 race ' + uuid.uuid4().hex[:8]})
         cid = company.id
-        scoped = env(context={'allowed_company_ids': [cid]})
+        scoped = env(context={**env.context, 'allowed_company_ids': [cid]})
         warehouse = scoped['stock.warehouse'].search([('company_id', '=', cid)], limit=1)
         if not warehouse:
             warehouse = scoped['stock.warehouse'].create({'name': company.name, 'code': 'R%03d' % cid, 'company_id': cid})

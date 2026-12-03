@@ -24,7 +24,7 @@
    <field name="pricelist_id" domain="[('company_id','=',company_id)]" readonly="state != 'draft' or total_product_count &gt; 0"/></group>
    <group><field name="planner_id" readonly="state != 'draft'"/><field name="date_start" readonly="state != 'draft'"/><field name="date_end" readonly="state != 'draft'"/><field name="validation_status"/><field name="last_validation_date"/></group>
   </group>
-  <group string="Eligible Financial Estimates"><group><field name="total_inventory_cost"/><field name="total_original_retail_value"/><field name="total_estimated_clearance_revenue"/><field name="total_estimated_gross_profit"/></group>
+  <group string="Eligible Financial Estimates"><group><field name="currency_id"/><field name="currency_rounding" string="Historical Currency Increment"/><field name="total_inventory_cost"/><field name="total_original_retail_value"/><field name="total_estimated_clearance_revenue"/><field name="total_estimated_gross_profit"/></group>
    <group><field name="total_estimated_markdown_value"/><field name="original_weighted_gross_margin_pct"/><field name="proposed_weighted_gross_margin_pct"/><field name="estimated_gross_profit_reduction"/></group></group>
   <notebook>
    <page string="Markdown Products">
