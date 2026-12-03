@@ -305,7 +305,7 @@ class TestReporting(TestCampaign):
         c.write(self.dates())
         c.action_submit()
         self.planner.write({'group_ids': [Command.link(self.env.ref('gt_stock_markdown_planner.group_markdown_approver').id)]})
-        with self.assertRaises(ValidationError): c.action_approve()
+        with self.assertRaises(AccessError): c.action_approve()
         c.with_user(self.approver).action_approve()
         with self.assertRaises(UserError): c.write({'date_start': c.date_start+timedelta(days=1)})
         arch = self.env.ref('gt_stock_markdown_planner.offer_calendar').arch_db
