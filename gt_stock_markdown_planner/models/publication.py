@@ -135,7 +135,8 @@ class Publication(models.Model):
         for e in unresolved.filtered(lambda e: e.exception_key not in found):
             evidence_write(e, {'resolved_at': now, 'last_checked_at': now})
             c._audit('exception_resolved', reason=e.summary)
-        if found and not c.workflow_activity_ids:
+        if found and (not c.workflow_activity_ids or not unresolved):
+            c._close_activities()
             c._activity(c.approved_by_id, 'Review markdown publication exceptions: ' + self.publication_reference)
         elif not found and unresolved:
             c._close_activities()
@@ -315,6 +316,8 @@ class CampaignPublication(models.Model):
             self._set({'state': 'cancelled', 'cancelled_by_id': self.env.uid, 'cancellation_date': now, 'cancellation_reason': reason.strip()})
             self._audit('published_offer_cancelled', reason=reason.strip(), previous=previous, after={'rule_ids': ids})
             self._close_activities()
+            if self.planner_id.active and self.company_id in self.planner_id.company_ids:
+                self._activity(self.planner_id, 'Published markdown offer cancelled: ' + p.publication_reference)
         return True
 
     @api.model

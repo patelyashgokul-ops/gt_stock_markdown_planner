@@ -1,6 +1,7 @@
 import json
 from odoo import api, SUPERUSER_ID
 from odoo.tests import tagged
+from unittest.mock import patch
 from .test_campaign_concurrency import TestCampaignConcurrency, committed_fixture
 
 
@@ -60,3 +61,22 @@ class TestPublicationConcurrency(TestCampaignConcurrency):
         self.race(f,[(f['reviewers'][0],'gt.markdown.campaign',f['campaigns'][0],'action_publish',[]),
                      (f['reviewers'][1],'gt.markdown.campaign',f['campaigns'][0],'action_cancel_published',['Concurrent cancellation request'])])
         self.assertIn(self.check_result(f),['scheduled','cancelled'])
+
+    def test_p4_concurrent_overlapping_approved_campaigns(self):
+        """P4-T90: even externally admitted competing approvals cannot both publish."""
+        f=committed_fixture(self.registry,second=True)
+        with self.registry.cursor() as cr:
+            env=api.Environment(cr,f['planner'],{'allowed_company_ids':[f['company']]})
+            campaigns=env['gt.markdown.campaign'].browse(f['campaigns'])
+            # Simulate legacy/external competing approvals, retaining valid snapshots.
+            # The normal Phase 3 gate already prevents this precondition.
+            with patch.object(type(campaigns),'_conflicts',return_value=None):
+                for c in campaigns:
+                    c.action_submit()
+                    c.with_user(env['res.users'].browse(f['reviewers'][0])).action_approve()
+            cr.commit()
+        results=self.race(f,[(f['reviewers'][0],'gt.markdown.campaign',cid,'action_publish',[]) for cid in f['campaigns']])
+        self.assertTrue(all(r['result']=='blocked' for r in results))
+        with self.registry.cursor() as cr:
+            env=api.Environment(cr,SUPERUSER_ID,{'allowed_company_ids':[f['company']]})
+            self.assertFalse(env['gt.markdown.publication'].search([('campaign_id','in',f['campaigns'])]))

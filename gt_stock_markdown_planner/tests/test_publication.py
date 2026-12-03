@@ -1,5 +1,5 @@
 """Phase 4 native offer integration; requirement IDs identify asserted boundaries."""
-from datetime import timedelta
+from datetime import timedelta, timezone
 from unittest.mock import patch
 from pathlib import Path
 import json
@@ -250,6 +250,59 @@ class TestPublication(TestCampaign):
         c.action_cancel_published('Manager requested cancellation')
         self.assertEqual(c.state,'cancelled')
 
+    def test_p4_interval_matrix_and_timezone(self):
+        """P4-T38..41,58: UTC-inclusive containment, partial, equal and open intervals."""
+        start=fields.Datetime.now()
+        end=start+timedelta(days=3)
+        for a,b,expected in [(start,end,True),(start+timedelta(days=1),end-timedelta(days=1),True),
+                             (start-timedelta(days=1),start+timedelta(seconds=1),True),
+                             (end,end+timedelta(days=1),True),(None,None,True),
+                             (None,start-timedelta(seconds=1),False),(end+timedelta(seconds=1),None,False)]:
+            self.assertEqual(overlaps(start,end,a,b),expected)
+        utc=start.replace(tzinfo=timezone.utc)
+        india=utc.astimezone(timezone(timedelta(hours=5,minutes=30)))
+        self.assertTrue(overlaps(start,end,india,india+timedelta(hours=1)))
+
+    def test_p4_unrelated_offers_and_rule_edits(self):
+        """P4-T45,46,63..65: same pricelist unrelated products and offers remain usable."""
+        self.quant()
+        a=self.published()
+        second=self.product.copy({'name':'P4 second offer product'})
+        self.quant(product=second)
+        b=self.campaign(product_ids=[Command.set(second.ids)])
+        b.action_submit()
+        b=b.with_user(self.approver)
+        b.action_approve()
+        b.action_publish()
+        third=self.product.copy({'name':'P4 unrelated native product'})
+        r=self.env['product.pricelist.item'].create({'pricelist_id:self.pricelist.id,'applied_on':'0_product_variant',
+            'product_id':third.id,'compute_price':'fixed','fixed_price':90})
+        r.fixed_price=85
+        with self.assertRaises(ValidationError),self.cr.savepoint(): r.product_id=self.product
+        with self.assertRaises(ValidationError),self.cr.savepoint(): self.pricelist.active=False
+        with self.assertRaises(ValidationError),self.cr.savepoint(): self.pricelist.unlink()
+        a.action_cancel_published('Cancel one offer without unrelated changes')
+        self.assertTrue(b.publication_ids.publication_line_ids.generated_pricelist_item_id)
+        self.assertEqual(r.fixed_price,85)
+        self.assertEqual(r.product_id,third)
+
+    def test_p4_modified_rule_and_native_mismatch(self):
+        """P4-T78,83: external bypass is detected and resolution is recorded."""
+        self.quant()
+        c=self.published()
+        p=c.publication_ids
+        rule=p.publication_line_ids.generated_pricelist_item_id.sudo()
+        super(PricelistItem,rule).write({'fixed_price':1})
+        c.action_check_publication_integrity()
+        self.assertEqual(p.integrity_status,'attention')
+        self.assertTrue(p.exception_ids.filtered(lambda e:e.exception_key=='native'))
+        self.assertEqual(p.publication_line_ids.approved_fixed_price,80)
+        self.assertEqual(c.state,'scheduled')
+        super(PricelistItem,rule).write({'fixed_price':80})
+        c.action_check_publication_integrity()
+        self.assertEqual(p.integrity_status,'healthy')
+        self.assertTrue(all(p.exception_ids.mapped('resolved_at')))
+
     def test_p4_nonapproved_states_and_bad_configuration(self):
         """P4-T02..06,10,16,17: reject every non-approved state and unsupported basis."""
         self.quant()
@@ -312,11 +365,14 @@ class TestPublication(TestCampaign):
         """P4-T120: measured warm ORM publication, native verification and cancellation."""
         products=self.env['product.product'].create([dict(name='P4 benchmark %s'%i,is_storable=True,list_price=100,standard_price=60,taxes_id=[Command.clear()]) for i in range(100)])
         for product in products: self.quant(product=product)
+        self.env['product.pricelist.item'].create([dict(pricelist_id=self.pricelist.id,product_id=p.id,
+            applied_on='0_product_variant',compute_price='fixed',fixed_price=90,
+            date_start=fields.Datetime.now()-timedelta(days=10),date_end=fields.Datetime.now()-timedelta(days=1)) for p in products])
         c=self.campaign(product_ids=[Command.set(products.ids)])
         c.action_submit()
         c=c.with_user(self.approver)
         c.action_approve()
-        times={}
+        times={'products':100,'historical_native_rules':100,'companies_in_fixture':2}
         for name,operation in [('preflight',c._publication_preflight),('publication',c.action_publish),
                                ('native_verification',lambda:c.publication_ids._verify_native()),
                                ('integrity',c.action_check_publication_integrity),
