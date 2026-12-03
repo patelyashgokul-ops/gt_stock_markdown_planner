@@ -233,6 +233,8 @@ class TestPublication(TestCampaign):
             with self.assertRaises(AccessError): rec.with_user(isolated).with_context(allowed_company_ids=self.other.ids).read()
         for action,args in [('action_publish',[]),('action_cancel_published',['Unauthorized company cancellation']),('action_check_publication_integrity',[])]:
             with self.assertRaises(AccessError): getattr(c.with_user(isolated).with_context(allowed_company_ids=self.company.ids),action)(*args)
+        with self.assertRaises(AccessError):
+            c.publication_ids.publication_line_ids.generated_pricelist_item_id.with_user(isolated).with_context(allowed_company_ids=self.other.ids).write({'gt_markdown_managed':False})
 
     def test_p4_variant_extras_and_uom_conversion(self):
         """P4-T19,27,109: variant absolute prices include approved extras and UoM conversion."""
@@ -365,6 +367,10 @@ class TestPublication(TestCampaign):
         c.action_submit()
         c=c.with_user(self.approver)
         c.action_approve()
+        old_end=c.date_end
+        c._set({'date_end':c.date_start})  # Simulate a corrupt approved date, without editing its snapshot.
+        with self.assertRaises(ValidationError): c.action_publish()
+        c._set({'date_end':old_end})
         foreign=self.env['res.currency'].with_context(active_test=False).search([('id','!=',self.company.currency_id.id)],limit=1)
         old=self.pricelist.currency_id
         self.pricelist.currency_id=foreign
@@ -385,6 +391,20 @@ class TestPublication(TestCampaign):
         uninstall_hook(self.env)
         self.assertFalse(c.publication_ids.publication_line_ids.generated_pricelist_item_id)
         self.assertTrue(unrelated.exists())
+
+    def test_p4_reporting_contract_deduplicates_stock(self):
+        """Phase 5 contract only: overlapping plans do not double-count stock cost."""
+        self.quant()
+        published=self.published()
+        draft=self.campaign()
+        campaigns=(published|draft).with_user(self.approver)
+        data=campaigns._reporting_data()
+        self.assertEqual(data['draft_count'],1)
+        self.assertEqual(data['scheduled_count'],1)
+        self.assertEqual(data['eligible_aging_stock_value'],4800)
+        self.assertEqual(data['estimated_clearance_revenue'],12800)
+        self.assertEqual(data['company_id'],self.company.id)
+        with self.assertRaises(AccessError): campaigns.with_user(self.viewer)._reporting_data()
 
     def test_p4_missed_active_interval_and_repeat_cron(self):
         """P4-T56,57: observed Scheduled -> Expired creates no invented Active event."""
@@ -427,4 +447,7 @@ class TestPublication(TestCampaign):
                                ('integrity',c.action_check_publication_integrity),
                                ('cancellation',lambda:c.action_cancel_published('Benchmark controlled offer cancellation'))]:
             start=time.perf_counter();operation();times[name+'_seconds']=time.perf_counter()-start
+            if name=='publication':
+                self.assertEqual(len(c.publication_ids.publication_line_ids),100)
+                self.assertEqual(len(c.publication_ids.publication_line_ids.generated_pricelist_item_id),100)
         (Path(__file__).resolve().parents[1]/'.test/phase4-benchmark.json').write_text(json.dumps(times,indent=2))
