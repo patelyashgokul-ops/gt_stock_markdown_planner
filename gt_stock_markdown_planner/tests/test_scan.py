@@ -280,6 +280,9 @@ class TestScan(MarkdownCase):
         w.action_select_eligible()
         self.assertTrue(line.selected)
         self.assertIn('Selected estimates', w.summary)
+        selected_summary = next(row for row in w.summary.splitlines() if row.startswith('Selected estimates'))
+        for label, amount in (('cost', 4800), ('revenue', 6400), ('gross profit', 1600), ('markdown', 1600)):
+            self.assertIn('%s %s' % (label, w.currency_id.format(amount)), selected_summary)
         proposal = w._validated_proposals()[0]
         self.assertEqual(proposal['proposed_unit_price'], 80)
         self.assertEqual(proposal['result_status'], 'eligible')
