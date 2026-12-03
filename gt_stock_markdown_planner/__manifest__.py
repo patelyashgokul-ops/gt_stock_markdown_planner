@@ -13,4 +13,5 @@
     'application': True, 'installable': True,
     'price': 129.00, 'currency': 'USD',
     'support': 'patelyash.gokul@gmail.com',
+    'uninstall_hook': 'uninstall_hook',
 }

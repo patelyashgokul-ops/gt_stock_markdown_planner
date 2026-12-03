@@ -1,5 +1,6 @@
 """Approved absolute prices are implemented exclusively by native dated rules."""
 import logging
+from psycopg2.errors import SerializationFailure, DeadlockDetected
 from datetime import timedelta
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
@@ -334,10 +335,13 @@ class CampaignPublication(models.Model):
                             after={'publication': p.publication_reference, 'rule_count': len(p.publication_line_ids),
                                    'approved_end': fields.Datetime.to_string(p.approved_date_end)})
                     p.with_company(p.company_id)._monitor()
-            except Exception:
+            except (SerializationFailure, DeadlockDetected):
+                raise  # Retry the whole transaction using Odoo's service layer.
+            except Exception as exc:
                 _logger.exception('Markdown reconciliation failed for publication %s', p.id)
-                # Technical failures remain distinguishable and are never recorded healthy.
-                raise
+                with self.env.cr.savepoint():
+                    evidence_write(p, {'integrity_status': 'attention', 'last_integrity_check_at': fields.Datetime.now(),
+                        'last_exception_summary': 'Technical integrity check failed; authorized technical review required.'})
             if self.env.context.get('cron_id') and not self.env['ir.cron']._commit_progress(1):
                 break
 
@@ -348,3 +352,44 @@ class CampaignPublication(models.Model):
             raise UserError(_('A current Approved campaign is required.'))
         w = self.env['gt.markdown.publish.wizard'].create({'campaign_id': self.id})
         return {'type': 'ir.actions.act_window', 'res_model': w._name, 'res_id': w.id, 'view_mode': 'form', 'target': 'new'}
+
+    def action_open_publication(self):
+        self.ensure_one()
+        self._scope()
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.markdown.publication', 'view_mode': 'list,form', 'domain': [('campaign_id', '=', self.id)]}
+
+    def action_open_generated_rules(self):
+        self.ensure_one()
+        self._scope()
+        rules = self.publication_ids.publication_line_ids.generated_pricelist_item_id
+        rules.check_access('read')
+        return {'type': 'ir.actions.act_window', 'res_model': rules._name, 'view_mode': 'list,form', 'domain': [('id', 'in', rules.ids)]}
+
+    def action_open_publication_exceptions(self):
+        self.ensure_one()
+        self._scope()
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.markdown.publication.exception', 'view_mode': 'list,form', 'domain': [('publication_id', 'in', self.publication_ids.ids)]}
+
+    def _reporting_data(self):
+        """Phase 5 contract: private, access-checked estimates, never realized sales."""
+        self._scope()
+        data = {s + '_count': len(self.filtered(lambda c: c.state == s)) for s in
+                ('draft', 'submitted', 'approved', 'scheduled', 'active', 'expired', 'cancelled')}
+        data.update(estimated_clearance_revenue=sum(self.mapped('total_estimated_clearance_revenue')),
+            estimated_gross_profit=sum(self.mapped('total_estimated_gross_profit')),
+            estimated_markdown_value=sum(self.mapped('total_estimated_markdown_value')))
+        # Expose exposures per company/warehouse/variant. No sum across campaigns:
+        # their stock estimates may overlap. These are historical planning maxima.
+        exposure = {}
+        for c in self.filtered(lambda c: c.state not in ('cancelled', 'expired')):
+            for line in c.line_ids:
+                key = '%s/%s/%s' % (c.company_id.id, c.warehouse_id.id, line.product_id.id)
+                exposure[key] = max(exposure.get(key, 0), line.inventory_cost_value)
+        data['estimated_stock_exposure_by_scope'] = exposure
+        data['current_inventory_exposure'] = None  # Requires a fresh authorized scan.
+        exceptions = self.publication_ids.exception_ids.filtered(lambda e: not e.resolved_at)
+        data['current_margin_violation_count'] = len(exceptions.filtered(lambda e: e.exception_key.startswith('margin:')))
+        data['publication_integrity_exception_count'] = len(exceptions)
+        data['upcoming_starts'] = [(c.id, fields.Datetime.to_string(c.date_start)) for c in self.filtered(lambda c: c.state == 'scheduled')]
+        data['upcoming_expiries'] = [(c.id, fields.Datetime.to_string(c.date_end)) for c in self.filtered(lambda c: c.state in ('scheduled', 'active'))]
+        return data

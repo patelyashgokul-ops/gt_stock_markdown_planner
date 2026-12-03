@@ -94,7 +94,7 @@ class TestPublication(TestCampaign):
             self.assertFalse(c.publication_ids)
             r.unlink()
         r=Rule.create(dict(pricelist_id=c.pricelist_id.id,product_id=self.product.id,applied_on='0_product_variant',compute_price='fixed',fixed_price=90,
-                           date_start=c.date_start-timedelta(days=3),date_end=c.date_start-timedelta(seconds=2)))
+                           date_start=fields.Datetime.now()-timedelta(days=3),date_end=fields.Datetime.now()-timedelta(days=1)))
         c.action_publish()
         with self.assertRaises(ValidationError), self.cr.savepoint():
             Rule.create(dict(pricelist_id=c.pricelist_id.id,applied_on='3_global',compute_price='fixed',fixed_price=1,date_start=c.date_end,date_end=c.date_end+timedelta(days=1)))
