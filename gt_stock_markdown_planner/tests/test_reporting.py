@@ -387,3 +387,54 @@ class TestReporting(TestCampaign):
         hidden = b.publication_ids.exception_ids.with_user(self.viewer).with_context(allowed_company_ids=self.company.ids)
         with self.assertRaises(AccessError): hidden.export_data(['summary'])
         with self.assertRaises(AccessError): self.service(self.viewer).get_dashboard(f)
+
+    def test_p5_all_lifecycle_counts_and_equivalent_navigation(self):
+        """P5-T37..50: every lifecycle count uses real protected transitions."""
+        states = ['draft','submitted','approved','rejected','scheduled','active','expired','cancelled']
+        campaigns = {}
+        for state in states:
+            product = self.env['product.product'].create(dict(name='Lifecycle '+state,is_storable=True,
+                categ_id=self.child.id,list_price=100,standard_price=60,taxes_id=[Command.clear()]))
+            self.quant(product=product,qty=10)
+            c = self.campaign(product_ids=[Command.set(product.ids)])
+            if state in ('scheduled','approved'):
+                c.write(self.dates(days=6))
+            if state=='expired':
+                c.write(dict(date_start=fields.Datetime.now()+timedelta(days=1),date_end=fields.Datetime.now()+timedelta(days=2)))
+            if state!='draft': c.action_submit()
+            manager = c.with_user(self.approver)
+            if state=='rejected': manager.action_reject('Review the clearance assortment')
+            elif state not in ('draft','submitted'):
+                manager.action_approve()
+                if state!='approved': manager.action_publish()
+                if state=='cancelled': manager.action_cancel_published('Controlled lifecycle reporting cancellation')
+            campaigns[state] = c
+        inventory = self.service().refresh_inventory(self.filters())['inventory']
+        self.assertEqual(inventory['aging_cost'],4800)
+        service = self.service(self.approver)
+        with patch('odoo.fields.Datetime.now',return_value=fields.Datetime.now()+timedelta(days=3)):
+            self.env['gt.markdown.campaign'].with_context(allowed_company_ids=self.company.ids)._cron_reconcile_publications()
+            data = service.get_dashboard(self.filters())
+            counts = {s['key']:s['count'] for s in data['states']}
+            self.assertEqual(counts,dict.fromkeys(states,1))
+            self.assertEqual(data['campaign_count'],8)
+            self.assertEqual(data['queues']['starting']['count'],1)
+            self.assertEqual(data['queues']['expiring']['count'],1)
+            self.assertEqual(data['queues']['unpublished']['count'],1)
+            self.assertTrue(data['inventory']['stale'])
+            for state in states:
+                action = service.drilldown(self.filters(),state)
+                actual = self.env[action['res_model']].with_user(self.approver).search(action['domain'])
+                self.assertEqual(actual.ids,campaigns[state].ids)
+            for target in ('starting','expiring','unpublished','pending'):
+                action = service.drilldown(self.filters(),target)
+                self.assertEqual(self.env[action['res_model']].with_user(self.approver).search_count(action['domain']),data['queues'][target]['count'])
+            action = service.drilldown(self.filters(category_id=self.root.id),'campaigns')
+            self.assertEqual(action['res_model'],'gt.markdown.campaign.line')
+            self.assertEqual(self.env[action['res_model']].search_count(action['domain']),8)
+            action = service.drilldown(self.filters(),'aging_inventory')
+            self.assertEqual(self.env[action['res_model']].search_count(action['domain']),8)
+            (Path(__file__).resolve().parents[1]/'.test/phase5-lifecycle.json').write_text(json.dumps(dict(
+                counts=counts,starting=data['queues']['starting']['count'],expiring=data['queues']['expiring']['count'],
+                unpublished=data['queues']['unpublished']['count'],inventory_cost=inventory['aging_cost'],
+                native_effective_mismatches=data['mismatch_count']),indent=2))
