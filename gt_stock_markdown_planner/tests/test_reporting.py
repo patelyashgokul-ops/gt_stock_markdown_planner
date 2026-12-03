@@ -168,6 +168,7 @@ class TestReporting(TestCampaign):
         c.action_check_publication_integrity()
         data = service.get_dashboard(self.filters())
         self.assertEqual(data['margin_count'], 1)
+        self.assertEqual(c.report_exception_count, 1)
         self.assertEqual(line.approved_unit_cost, 60)
         self.assertEqual(line.approved_fixed_price, 80)
         self.assertEqual(line.current_gross_margin, 12.5)
@@ -191,6 +192,7 @@ class TestReporting(TestCampaign):
         self.product.standard_price = 60
         c.action_check_publication_integrity()
         self.assertEqual(service.get_dashboard(self.filters())['margin_count'], 0)
+        self.assertEqual(c.report_exception_count, 0)
         c.action_cancel_published('Controlled reporting cancellation')
         data = service.get_dashboard(self.filters())
         self.assertEqual({r['key']:r['count'] for r in data['states']}['cancelled'], 1)

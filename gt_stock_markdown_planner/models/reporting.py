@@ -111,6 +111,7 @@ class InventoryLine(models.Model):
 
 class CampaignAnalytics(models.Model):
     _inherit = 'gt.markdown.campaign'
+    report_exception_count = fields.Integer(string='Current Proposal / Publication Exceptions', compute='_compute_reporting_exceptions')
     report_publication_at = fields.Datetime(compute='_compute_publication_metadata', store=True, index=True)
     report_publisher_id = fields.Many2one('res.users', compute='_compute_publication_metadata', store=True)
 
@@ -120,6 +121,12 @@ class CampaignAnalytics(models.Model):
             p = c.publication_ids[:1]
             c.report_publication_at = p.published_at if p else False
             c.report_publisher_id = p.published_by_id if p else False
+
+    @api.depends('line_ids.validation_status', 'publication_ids.exception_ids.resolved_at')
+    def _compute_reporting_exceptions(self):
+        for c in self:
+            c.report_exception_count = len(c.line_ids.filtered(lambda l: l.validation_status != 'eligible')) + len(
+                c.publication_ids.exception_ids.filtered(lambda e: not e.resolved_at))
 
     for name in TOTALS + ('original_profit', 'original_margin', 'proposed_margin', 'profit_reduction', 'margin_reduction'):
         locals()['report_' + name] = fields.Float(
@@ -464,18 +471,25 @@ class Dashboard(models.AbstractModel):
             model = 'gt.markdown.publication.exception'
             domain = [('publication_id.campaign_id', 'in', campaigns.ids), ('resolved_at', '=', False),
                       ('exception_key', '=like' if target=='margin' else 'not like', 'margin:%')]
-        elif target in ('inventory', 'eligible_inventory', 'stock_exceptions'):
+        elif target in ('inventory', 'aging_inventory', 'eligible_inventory', 'stock_exceptions'):
             snapshot = scoped.env['gt.markdown.inventory.snapshot'].search(scoped._snapshot_domain(filters), limit=1)
             model = 'gt.markdown.inventory.line'
             domain = [('snapshot_id', 'in', snapshot.ids)]
             if target == 'eligible_inventory':
                 domain += [('result_status', '=', 'eligible')]
+            if target == 'aging_inventory':
+                domain += [('eligible_aging_qty', '>', 0)]
             if target == 'stock_exceptions':
                 domain += [('result_status', 'not in', ['eligible', 'no_markdown'])]
         elif target == 'campaign_exceptions':
             campaigns = scoped.env[model].search(domain)
             model = 'gt.markdown.campaign.line'
             domain = [('campaign_id', 'in', campaigns.ids), ('validation_status', '!=', 'eligible')]
+        elif target == 'campaigns' and filters.get('category_id'):
+            campaigns = scoped.env[model].search(domain)
+            model = 'gt.markdown.campaign.line'
+            domain = [('campaign_id','in',campaigns.ids), ('category_id','child_of',filters['category_id']),
+                      ('validation_status','=','eligible')]
         elif target != 'campaigns':
             raise ValidationError(_('Unsupported dashboard navigation target.'))
         scoped.env[model].check_access('read')
