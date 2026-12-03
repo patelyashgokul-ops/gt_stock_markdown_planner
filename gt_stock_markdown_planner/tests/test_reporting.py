@@ -293,3 +293,53 @@ class TestReporting(TestCampaign):
             measurements=timings, basis='Warm database, initial dashboard has invalidated ORM cache; fixture creation excluded.')
         (Path(__file__).resolve().parents[1]/'.test/phase5-benchmark.json').write_text(json.dumps(receipt,indent=2))
 
+    def test_p5_end_to_end_stock_change_calendar_native_pricing_and_expiry(self):
+        """P5-T38..49,55,56,61,89..92; full business path through existing services."""
+        from lxml import etree
+        q = self.quant(days=190)
+        w, line = self.scan()
+        self.assertEqual(line.result_status, 'margin')
+        line.proposed_discount_pct = 20
+        w.action_select_eligible()
+        c = self.env['gt.markdown.campaign'].with_user(self.planner).browse(w.action_create_campaign()['res_id'])
+        c.write(self.dates())
+        c.action_submit()
+        self.planner.write({'group_ids': [Command.link(self.env.ref('gt_stock_markdown_planner.group_markdown_approver').id)]})
+        with self.assertRaises(ValidationError): c.action_approve()
+        c.with_user(self.approver).action_approve()
+        with self.assertRaises(UserError): c.write({'date_start': c.date_start+timedelta(days=1)})
+        arch = self.env.ref('gt_stock_markdown_planner.offer_calendar').arch_db
+        calendar = etree.fromstring(arch.encode())
+        for attribute in ('create','edit','delete','quick_create'):
+            self.assertEqual(calendar.get(attribute), '0')
+        conflict = self.env['product.pricelist.item'].create(dict(pricelist_id=self.pricelist.id,
+            applied_on='0_product_variant', product_id=self.product.id, compute_price='fixed', fixed_price=90))
+        manager = c.with_user(self.approver)
+        with self.assertRaises(ValidationError): manager.action_publish()
+        self.assertFalse(c.publication_ids)
+        conflict.unlink()
+        manager.action_publish()
+        original = c.report_total_inventory_cost
+        service = self.service(self.approver)
+        self.assertEqual(service.get_dashboard(self.filters())['queues']['starting']['count'], 1)
+        self.assertEqual(self.pricelist._get_product_price(self.product,1,date=c.date_start-timedelta(seconds=1)),100)
+        self.assertEqual(self.pricelist._get_product_price(self.product,1,date=c.date_start),80)
+        q.quantity = 40
+        inv = self.service().refresh_inventory(self.filters())['inventory']
+        self.assertEqual(inv['aging_cost'], 2400)
+        self.assertEqual(c.report_total_inventory_cost, original)
+        with patch('odoo.fields.Datetime.now', return_value=c.date_start+timedelta(seconds=1)):
+            before = service.get_dashboard(self.filters())
+            self.assertEqual(before['mismatch_count'], 1)
+            self.env['gt.markdown.campaign'].with_context(allowed_company_ids=self.company.ids)._cron_reconcile_publications()
+            current = service.get_dashboard(self.filters())
+            self.assertEqual({s['key']:s['count'] for s in current['states']}['active'], 1)
+            self.assertEqual(current['queues']['expiring']['count'], 1)
+        with patch('odoo.fields.Datetime.now', return_value=c.date_end+timedelta(seconds=1)):
+            self.env['gt.markdown.campaign'].with_context(allowed_company_ids=self.company.ids)._cron_reconcile_publications()
+            expired = service.get_dashboard(self.filters())
+            self.assertEqual({s['key']:s['count'] for s in expired['states']}['expired'], 1)
+            self.assertEqual(expired['queues']['expiring']['count'], 0)
+        self.assertEqual(self.pricelist._get_product_price(self.product,1,date=c.date_end+timedelta(seconds=1)),100)
+        self.assertEqual(c.report_total_inventory_cost, original)
+
