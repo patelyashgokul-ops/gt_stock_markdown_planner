@@ -243,7 +243,7 @@ class TestReporting(TestCampaign):
             in_date=timestamp-timedelta(days=100)) for p in products for loc in locations])
         w = self.wizard(product_ids=[Command.set(products.ids)])
         values = w._build_results(timestamp)
-        campaigns = self.env['gt.markdown.campaign'].with_user(self.planner).create([
+        campaigns = self.env['gt.markdown.campaign'].with_user(self.planner).with_context(allowed_company_ids=self.company.ids).create([
             dict(name='P5 Bench campaign %03d'%i, company_id=self.company.id,
                 warehouse_id=self.warehouse.id, pricelist_id=self.pricelist.id, **self.dates()) for i in range(500)])
         lm = self.env['gt.markdown.campaign.line'].with_context(allowed_company_ids=self.company.ids)
