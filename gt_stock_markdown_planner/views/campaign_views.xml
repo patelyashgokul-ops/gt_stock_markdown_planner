@@ -1,5 +1,5 @@
 <odoo>
-<record id="campaign_list" model="ir.ui.view"><field name="name">markdown.campaign.list</field><field name="model">gt.markdown.campaign</field><field name="arch" type="xml">
+<record id="campaign_list" model="ir.ui.view"><field name="name">markdown.campaign.list</field><field name="model">gt.markdown.campaign</field><field name="priority">8</field><field name="arch" type="xml">
  <list create="1" delete="0" duplicate="0" decoration-info="state == 'submitted'" decoration-success="state == 'approved'" decoration-danger="exception_count &gt; 0">
   <field name="reference"/><field name="name"/><field name="company_id" groups="base.group_multi_company"/><field name="warehouse_id"/><field name="pricelist_id"/>
   <field name="total_product_count"/><field name="total_inventory_cost"/><field name="total_estimated_clearance_revenue"/><field name="total_estimated_gross_profit"/><field name="total_estimated_markdown_value"/>

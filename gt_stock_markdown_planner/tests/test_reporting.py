@@ -18,6 +18,16 @@ from ..models.calculation import bucket
 class TestReporting(TestCampaign):
     # Inherited workflow tests also exercise stored reporting-field recomputation.
 
+    def test_release_operational_campaign_list_keeps_creation(self):
+        """Analytics must not replace the Planner's default campaign list."""
+        view = self.env['gt.markdown.campaign'].with_user(self.planner).get_view(view_type='list')
+        self.assertEqual(view['id'], self.env.ref('gt_stock_markdown_planner.campaign_list').id)
+        from lxml import etree
+        self.assertEqual(etree.fromstring(view['arch']).get('create'), '1')
+        analytics = self.env.ref('gt_stock_markdown_planner.action_campaign_analytics')
+        self.assertEqual(analytics.view_id, self.env.ref('gt_stock_markdown_planner.campaign_analytics_list'))
+        self.assertEqual(etree.fromstring(analytics.view_id.arch_db).get('create'), '0')
+
     def service(self, user=None):
         user = user or self.planner
         return self.env['gt.markdown.dashboard'].with_user(user).with_context(
