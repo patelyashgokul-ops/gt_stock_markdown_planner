@@ -249,6 +249,9 @@ class TestPublication(TestCampaign):
         c.action_check_publication_integrity()
         self.assertEqual(p.current_margin_exception_count,1)
         with patch('odoo.fields.Datetime.now',return_value=c.date_end+timedelta(seconds=1)):
+            c.action_check_publication_integrity()
+            self.assertEqual(c.state,'active')  # Stored lifecycle awaits cron observation.
+            self.assertEqual(p.current_margin_exception_count,0)  # Native exposure already ended.
             self.env['gt.markdown.campaign']._cron_reconcile_publications()
         self.assertEqual(c.state,'expired')
         self.assertTrue(p.publication_line_ids.generated_pricelist_item_id)

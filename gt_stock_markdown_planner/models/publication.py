@@ -133,7 +133,7 @@ class Publication(models.Model):
             floor = max(line.approved_minimum_margin, rule.minimum_margin_pct if rule else 0)
             margin = (line.approved_fixed_price - cost) / line.approved_fixed_price * 100 if finite(cost) and cost > 0 else 0
             evidence_write(line, {'current_gross_margin': margin})
-            if self.publication_status not in ('scheduled', 'active'):
+            if self.publication_status not in ('scheduled', 'active') or now > self.approved_date_end:
                 continue  # Historical values stay visible; current pricing exposure ended.
             if not finite(cost) or cost <= 0:
                 found['cost:%s' % line.id] = 'Invalid Current Cost'
@@ -498,7 +498,8 @@ class CampaignPublication(models.Model):
         data['approved_unpublished_campaign_count'] = data['approved_count']
         exceptions = self.publication_ids.exception_ids.filtered(lambda e: not e.resolved_at)
         data['current_margin_violation_count'] = len(exceptions.filtered(lambda e:
-            e.exception_key.startswith('margin:') and e.publication_id.publication_status in ('scheduled', 'active')))
+            e.exception_key.startswith('margin:') and e.publication_id.publication_status in ('scheduled', 'active')
+            and e.publication_id.approved_date_end >= fields.Datetime.now()))
         data['publication_integrity_exception_count'] = len(exceptions)
         data['upcoming_starts'] = [(c.id, fields.Datetime.to_string(c.date_start)) for c in self.filtered(lambda c: c.state == 'scheduled')]
         data['upcoming_expiries'] = [(c.id, fields.Datetime.to_string(c.date_end)) for c in self.filtered(lambda c: c.state in ('scheduled', 'active'))]
