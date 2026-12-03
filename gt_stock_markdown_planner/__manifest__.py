@@ -1,0 +1,15 @@
+{
+    'name': 'Stock Markdown Planner',
+    'author': 'Golok Technology',
+    'version': '20.0.1.0.0',
+    'summary': 'Company-scoped aging stock markdown policies',
+    'category': 'Inventory/Sales',
+    'license': 'OPL-1',
+    'depends': ['stock', 'sale_management', 'mail'],
+    'data': ['security/groups.xml', 'security/ir.model.access.csv',
+             'security/rules.xml', 'views/policy_views.xml'],
+    'demo': ['demo/policies.xml'],
+    'application': True, 'installable': True,
+    'price': 129.00, 'currency': 'USD',
+    'support': 'patelyash.gokul@gmail.com',
+}
