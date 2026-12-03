@@ -2,6 +2,7 @@
 import json
 import logging
 import time
+import platform
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -654,25 +655,35 @@ class TestCampaign(MarkdownCase):
             quantity=80, in_date=fields.Datetime.now() - timedelta(days=100)) for p in products])
         w, lines = self.scan(product_ids=[Command.set(products.ids)])
         w.action_select_eligible()
-        times = {'variants': 100}
+        times = {'variants': 100, 'platform': platform.platform(), 'processor': platform.processor(),
+            'basis': 'Odoo 20 Community, dedicated test database, warm ORM; fixture/scan setup excluded'}
         queries = self.cr.sql_log_count
         start = time.perf_counter()
         c = self.env['gt.markdown.campaign'].with_user(self.planner).browse(w.action_create_campaign()['res_id'])
         times['creation_seconds'] = time.perf_counter() - start
         c.write(self.dates())
         original = type(c)._snapshot
+        original_validate = type(c)._revalidate
+        phase = 'submission'
+        def measured_validation(record):
+            t = time.perf_counter()
+            result = original_validate(record)
+            times[phase + '_validation_seconds'] = time.perf_counter() - t
+            return result
         def measured_snapshot(record, number):
             t = time.perf_counter()
             result = original(record, number)
             times['snapshot_seconds'] = time.perf_counter() - t
             return result
-        with patch.object(type(c), '_snapshot', measured_snapshot):
+        with patch.object(type(c), '_snapshot', measured_snapshot), patch.object(type(c), '_revalidate', measured_validation):
             start = time.perf_counter()
             c.action_submit()
             times['submission_seconds'] = time.perf_counter() - start
-        start = time.perf_counter()
-        c.with_user(self.approver).action_approve()
-        times['approval_seconds'] = time.perf_counter() - start
+        phase = 'approval'
+        with patch.object(type(c), '_revalidate', measured_validation):
+            start = time.perf_counter()
+            c.with_user(self.approver).action_approve()
+            times['approval_seconds'] = time.perf_counter() - start
         times['queries'] = self.cr.sql_log_count - queries
         self.assertEqual(len(c.approval_snapshot_id.line_ids), 100)
         self.assertEqual(c.total_estimated_clearance_revenue, 640000)
