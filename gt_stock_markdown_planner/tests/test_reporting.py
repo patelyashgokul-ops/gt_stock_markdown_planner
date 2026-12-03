@@ -168,6 +168,9 @@ class TestReporting(TestCampaign):
         self.assertEqual(self.service(self.planner).get_dashboard(self.filters())['queues']['pending']['count'], 0)
         manager = self.service(self.approver).with_context(allowed_company_ids=self.company.ids)
         self.assertEqual(manager.get_dashboard(self.filters())['queues']['pending']['count'], 1)
+        self.assertEqual(manager.get_dashboard(self.filters())['queues']['my_tasks']['count'], 1)
+        tasks = manager.drilldown(self.filters(),'my_tasks')
+        self.assertEqual(self.env[tasks['res_model']].with_user(self.approver).search(tasks['domain']),c.with_user(self.approver))
         f = self.filters(state='draft')
         self.assertEqual(manager.get_dashboard(f)['campaign_count'], 0)
         f = self.filters(period_from=fields.Datetime.to_string(c.date_end))
@@ -203,6 +206,10 @@ class TestReporting(TestCampaign):
         self.assertEqual(line.current_gross_margin, 12.5)
         self.assertEqual(line.report_margin_shortfall, 12.5)
         self.assertTrue(line.report_margin_violation)
+        with patch.object(fields.Datetime,'now',return_value=c.date_end+timedelta(seconds=1)):
+            self.assertEqual(service.get_dashboard(self.filters())['margin_count'],0)
+            self.assertEqual(service.drilldown(self.filters(),'margin')['domain'],[('id','in',[])])
+        self.assertEqual(service.get_dashboard(self.filters())['margin_count'],1)
         action = service.drilldown(self.filters(), 'margin')
         self.assertEqual(self.env[action['res_model']].search_count(action['domain']), 1)
         activities = self.env['mail.activity'].search_count([])
@@ -524,6 +531,24 @@ class TestReporting(TestCampaign):
         self.assertEqual(data['requires_revision_count'],0)
         self.assertEqual(data['estimates']['total_estimated_clearance_revenue'],3200)
         self.assertEqual(self.env['mail.activity'].search_count([]),activities)
+
+    def test_p5_category_exception_scope_matches_navigation(self):
+        b = self.env['product.product'].create(dict(name='Different category',is_storable=True,
+            standard_price=25,list_price=50,taxes_id=[Command.clear()]))
+        self.quant()
+        self.quant(product=b,qty=100)
+        c = self.campaign(product_ids=[Command.set((self.product|b).ids)])
+        c.action_submit()
+        c.with_user(self.approver).action_approve()
+        c = c.with_user(self.approver)
+        c.action_publish()
+        b.standard_price=35
+        c.action_check_publication_integrity()
+        service = self.service()
+        self.assertEqual(service.get_dashboard(self.filters())['margin_count'],1)
+        filters = self.filters(category_id=self.root.id)
+        self.assertEqual(service.get_dashboard(filters)['margin_count'],0)
+        self.assertEqual(service.drilldown(filters,'margin')['domain'],[('id','in',[])])
 
     def test_p5_fractional_campaign_totals_reconcile_exactly(self):
         products = self.env['product.product'].create([dict(name='Small price %s'%i,is_storable=True,

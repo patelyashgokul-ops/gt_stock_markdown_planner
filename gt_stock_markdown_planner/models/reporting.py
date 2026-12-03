@@ -552,9 +552,9 @@ class Dashboard(models.AbstractModel):
             'unpublished': [('state', '=', 'approved'), ('date_start', '>=', now), ('date_start', '<=', soon)],
             'pending': [('can_review', '=', True)],
             'revision': [('state', '=', 'rejected')],
+            'my_tasks': [('workflow_activity_ids.user_id','=',self.env.uid)],
         }
         queues = {}
-        ids = set(campaigns.ids)
         for key, domain in queue_domains.items():
             records = self.env['gt.markdown.campaign'].search(self._campaign_domain(filters)+domain)
             queues[key] = dict(count=len(records), records=[dict(id=c.id, name=c.display_name,
@@ -612,6 +612,8 @@ class Dashboard(models.AbstractModel):
             domain += [('state', '=', target)]
         elif target == 'pending':
             domain += [('can_review', '=', True)]
+        elif target == 'my_tasks':
+            domain += [('workflow_activity_ids.user_id','=',scoped.env.uid)]
         elif target == 'starting':
             domain += [('state', '=', 'scheduled'), ('date_start', '>', now), ('date_start', '<=', soon)]
         elif target == 'expiring':
