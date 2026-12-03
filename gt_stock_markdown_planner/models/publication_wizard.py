@@ -20,6 +20,7 @@ class PublishWizard(models.TransientModel):
     acknowledged = fields.Boolean()
     validation_report = fields.Text(readonly=True)
     conflict_count = fields.Integer(readonly=True)
+    conflicting_rule_ids = fields.Many2many('product.pricelist.item', readonly=True, string='Conflicting Native Rules')
     margin_violation_count = fields.Integer(readonly=True)
 
     @api.model_create_multi
@@ -67,7 +68,8 @@ class PublishWizard(models.TransientModel):
         except (ValidationError, UserError):
             pass  # The authoritative validation report already explains unsupported scope.
         super(PublishWizard, self).write({'validation_report': report, 'conflict_count': len(conflicts),
-            'margin_violation_count': margin_count})
+            'margin_violation_count': margin_count,
+            'conflicting_rule_ids': [(6, 0, c._native_conflicts(return_rules=True).ids)]})
         return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
 
     def action_publish(self):
