@@ -159,3 +159,11 @@ class TestPolicy(MarkdownCase):
         demo = self.env.ref('gt_stock_markdown_planner.demo_policy')
         self.assertFalse(demo.active)
         self.assertEqual(demo.line_ids.mapped('minimum_age_days'), [0,31,61,91,181,366])
+
+    def test_nested_rule_move_preserves_source_policy(self):
+        source = self.policy(category_id=self.root.id)
+        target = self.policy(category_id=self.child.id)
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            target.write({'line_ids': [Command.delete(target.line_ids.id), Command.link(source.line_ids.id)]})
+        self.assertEqual(source.line_ids.minimum_age_days, 0)
+        self.assertEqual(target.line_ids.minimum_age_days, 0)

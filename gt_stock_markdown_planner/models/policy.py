@@ -1,11 +1,26 @@
 import math
 from contextvars import ContextVar
+from contextlib import contextmanager
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError, AccessError, UserError
 from odoo.tools import SQL
 
 # Python-only nesting state: RPC context cannot bypass final validation.
-_nested = ContextVar('markdown_policy_nested', default=False)
+_pending = ContextVar('markdown_policy_pending', default=None)
+
+
+@contextmanager
+def _definition_batch(env):
+    pending = _pending.get()
+    if pending is not None:
+        yield pending
+        return
+    token = _pending.set(set())
+    try:
+        yield _pending.get()
+        env['gt.markdown.policy'].browse(sorted(_pending.get()))._validate_definition()
+    finally:
+        _pending.reset(token)
 
 
 class Policy(models.Model):
@@ -44,12 +59,9 @@ class Policy(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         self._scope([v.get('company_id', self.env.company.id) for v in vals_list])
-        token = _nested.set(True)
-        try:
+        with _definition_batch(self.env) as pending:
             records = super().create(vals_list)
-        finally:
-            _nested.reset(token)
-        records._validate_definition()
+            pending.update(records.ids)
         return records
 
     def write(self, vals):
@@ -58,12 +70,9 @@ class Policy(models.Model):
             self._scope([vals['company_id']])
             if any(p.company_id.id != vals['company_id'] for p in self):
                 raise ValidationError(_('Policy company cannot change; archive and create another policy.'))
-        token = _nested.set(True)
-        try:
+        with _definition_batch(self.env) as pending:
             result = super().write(vals)
-        finally:
-            _nested.reset(token)
-        self._validate_definition()
+            pending.update(self.ids)
         return result
 
     def unlink(self):
@@ -141,25 +150,25 @@ class PolicyLine(models.Model):
             self._validate_values(vals)
         parents = self.env['gt.markdown.policy'].browse([v['policy_id'] for v in vals_list])
         parents._lock()
-        result = super().create(vals_list)
-        if not _nested.get():
-            parents._validate_definition()
+        with _definition_batch(self.env) as pending:
+            result = super().create(vals_list)
+            pending.update(parents.ids)
         return result
 
     def write(self, vals):
         self._validate_values(vals)
         parents = self.policy_id | self.env['gt.markdown.policy'].browse(vals.get('policy_id', []))
         parents._lock()
-        result = super().write(vals)
-        if not _nested.get():
-            parents._validate_definition()
+        with _definition_batch(self.env) as pending:
+            result = super().write(vals)
+            pending.update(parents.ids)
         return result
 
     def unlink(self):
         parents = self.policy_id
         parents._lock()
-        result = super().unlink()
-        if not _nested.get():
-            parents._validate_definition()
+        with _definition_batch(self.env) as pending:
+            result = super().unlink()
+            pending.update(parents.ids)
         return result
 
