@@ -116,6 +116,7 @@ class TestReporting(TestCampaign):
             self.assertAlmostEqual(totals[key], value, places=6)
             self.assertAlmostEqual(c['report_'+key], value, places=6)
         self.assertEqual(inv['aging_cost'], 7300)
+        self.assertEqual(inv['eligible_cost'], 7300)
         self.product.standard_price = 70
         q.quantity = 40
         refreshed = service.refresh_inventory(self.filters())['inventory']
@@ -328,6 +329,7 @@ class TestReporting(TestCampaign):
         inv = self.service().refresh_inventory(self.filters())['inventory']
         self.assertEqual(inv['aging_cost'], 2400)
         self.assertEqual(c.report_total_inventory_cost, original)
+
         with patch('odoo.fields.Datetime.now', return_value=c.date_start+timedelta(seconds=1)):
             before = service.get_dashboard(self.filters())
             self.assertEqual(before['mismatch_count'], 1)
@@ -343,3 +345,42 @@ class TestReporting(TestCampaign):
         self.assertEqual(self.pricelist._get_product_price(self.product,1,date=c.date_end+timedelta(seconds=1)),100)
         self.assertEqual(c.report_total_inventory_cost, original)
 
+
+    def test_p5_cross_company_campaign_and_exception_isolation(self):
+        """P5-T03,69..74,77: shared variant, distinct currencies, costs and real publications."""
+        self.quant()
+        a = self.approved().with_user(self.approver)
+        a.action_publish()
+        self.other.currency_id = self.env.ref('base.EUR')
+        self.pricelist2.currency_id = self.other.currency_id
+        self.product.with_company(self.other).standard_price = 45
+        self.approver.company_ids = [Command.set((self.company | self.other).ids)]
+        self.env['gt.markdown.policy'].with_context(allowed_company_ids=self.other.ids).create(dict(
+            name='B company policy',company_id=self.other.id,active=True,line_ids=[Command.create(dict(
+                minimum_age_days=0,suggested_discount_pct=20,minimum_margin_pct=25))]))
+        self.quant(location=self.warehouse2.lot_stock_id, qty=10)
+        w, lines = self.scan(company_id=self.other.id,warehouse_id=self.warehouse2.id,pricelist_id=self.pricelist2.id)
+        w.action_select_eligible()
+        b = self.env['gt.markdown.campaign'].with_user(self.planner).with_context(
+            allowed_company_ids=self.other.ids).browse(w.action_create_campaign()['res_id'])
+        b.write(self.dates())
+        b.action_submit()
+        manager = b.with_user(self.approver)
+        manager.action_approve()
+        manager.action_publish()
+        self.product.with_company(self.other).standard_price = 70
+        manager.action_check_publication_integrity()
+        f = dict(company_id=self.other.id,warehouse_id=self.warehouse2.id,pricelist_id=self.pricelist2.id,minimum_age_days=30)
+        service = self.service(self.approver)
+        da, db = service.get_dashboard(self.filters()), service.get_dashboard(f)
+        self.assertEqual(da['campaign_count'],1)
+        self.assertEqual(db['campaign_count'],1)
+        self.assertEqual(da['margin_count'],0)
+        self.assertEqual(db['margin_count'],1)
+        self.assertEqual(da['estimates']['total_inventory_cost'],4800)
+        self.assertEqual(db['estimates']['total_inventory_cost'],450)
+        self.assertNotEqual(da['currency'],db['currency'])
+        self.viewer.write({'group_ids':[Command.link(self.env.ref('base.group_allow_export').id)]})
+        hidden = b.publication_ids.exception_ids.with_user(self.viewer).with_context(allowed_company_ids=self.company.ids)
+        with self.assertRaises(AccessError): hidden.export_data(['summary'])
+        with self.assertRaises(AccessError): self.service(self.viewer).get_dashboard(f)
