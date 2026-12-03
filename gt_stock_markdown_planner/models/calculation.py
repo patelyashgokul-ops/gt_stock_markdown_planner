@@ -1,0 +1,77 @@
+"""Side-effect-free financial and quant-age helpers, reusable by later phases."""
+import math
+from datetime import timezone
+from odoo.tools import float_round
+
+STATUSES = [
+    ('inventory', 'Inventory Inconsistency'), ('unknown_age', 'Unknown Stock Age'),
+    ('quantity', 'Insufficient Available Stock'), ('missing_policy', 'Missing Policy'),
+    ('pricing', 'Unsupported Pricing Configuration'), ('cost', 'Missing or Invalid Cost'),
+    ('price', 'Invalid Selling Price'), ('input', 'Invalid Calculation Input'),
+    ('baseline', 'Insufficient Baseline Margin'), ('margin', 'Margin Violation'),
+    ('no_markdown', 'No Markdown Required'), ('eligible', 'Eligible'),
+]
+BUCKETS = ('0_30', '31_60', '61_90', '91_180', '181_365', '366_plus', 'unknown')
+
+
+def finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def age_days(incoming, timestamp):
+    """UTC elapsed whole days, never a local calendar-date subtraction."""
+    if not incoming:
+        return None
+    def utc(value):
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    try:
+        delta = (utc(timestamp) - utc(incoming)).total_seconds()
+        return int(delta // 86400) if delta >= 0 else None
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return None
+
+
+def bucket(age):
+    if age is None:
+        return 'unknown'
+    return next((name for end, name in zip((30, 60, 90, 180, 365), BUCKETS) if age <= end), '366_plus')
+
+
+def financial(price, cost, discount, margin, quantity, currency):
+    """Unit price HALF-UP, positive floor UP; each extended amount rounded once."""
+    values, errors = {}, {}
+    if not finite(cost) or cost <= 0:
+        errors['cost'] = 'Estimated current product cost must be finite and positive.'
+    if not finite(price) or price <= 0:
+        errors['price'] = 'Normal tax-exclusive price must be finite and positive.'
+    if not finite(quantity) or quantity <= 0:
+        errors['quantity'] = 'No eligible aging quantity.'
+    if any(not finite(x) or not 0 <= x < 100 for x in (discount, margin)):
+        errors['input'] = 'Discount and minimum gross margin must be finite, at least zero and below 100%.'
+    if errors:
+        return values, errors
+    proposed = currency.round(price * (1 - discount / 100))
+    floor = float_round(cost / (1 - margin / 100), precision_rounding=currency.rounding, rounding_method='UP')
+    original_margin = (price - cost) / price * 100
+    proposed_margin = (proposed - cost) / proposed * 100 if proposed > 0 else 0
+    values.update(
+        proposed_unit_price=proposed, minimum_allowed_price=floor,
+        maximum_allowed_discount_pct=max(0, (1 - floor / price) * 100),
+        original_gross_margin_pct=original_margin, proposed_gross_margin_pct=proposed_margin,
+        inventory_cost_value=currency.round(cost * quantity),
+        original_stock_retail_value=currency.round(price * quantity),
+        estimated_clearance_revenue=currency.round(proposed * quantity),
+        estimated_gross_profit=currency.round((proposed - cost) * quantity),
+        estimated_markdown_value=currency.round((price - proposed) * quantity),
+        estimated_margin_reduction=original_margin - proposed_margin,
+    )
+    # Raw comparison is deliberate: currency.compare_amounts could hide a sub-increment violation.
+    if price < floor:
+        errors['baseline'] = 'Normal price is below the minimum gross margin floor; no discount is available.'
+    if proposed <= 0 or (discount > 0 and proposed >= price):
+        errors['price'] = 'Rounded markdown price must be positive and lower than normal price.'
+    if proposed < floor:
+        errors['margin'] = 'Rounded proposed price is below the safely rounded minimum gross margin floor.'
+    if discount == 0:
+        errors['no_markdown'] = 'Zero discount: no markdown required.'
+    return values, errors

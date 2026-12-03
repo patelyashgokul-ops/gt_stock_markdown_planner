@@ -104,8 +104,8 @@ class Policy(models.Model):
         self.ensure_one()
         self.check_access('read')
         self._scope()
-        if isinstance(age_days, bool) or not isinstance(age_days, int) or age_days < 0:
-            raise ValidationError(_('Stock age must be a non-negative integer.'))
+        if isinstance(age_days, bool) or not isinstance(age_days, (int, float)) or not math.isfinite(age_days) or age_days < 0:
+            raise ValidationError(_('Stock age must be finite and non-negative.'))
         self._validate_definition()
         if not self.active:
             return self.env['gt.markdown.policy.line']
