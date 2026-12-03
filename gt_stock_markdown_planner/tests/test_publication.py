@@ -100,6 +100,7 @@ class TestPublication(TestCampaign):
         self.assertEqual(p.publication_line_ids.approved_fixed_price,80)
         self.assertEqual(p.publication_line_ids.approved_unit_cost,60)
         c.action_cancel_published('Manager cancelled after current cost increased')
+        self.assertTrue(p.exception_ids.filtered(lambda e:e.exception_key.startswith('margin:')).resolved_at)
         cancelled=self.pricelist._get_product_price(self.product,1,date=c.date_start)
         self.assertEqual(cancelled,100)
         self.assertEqual(c.approval_snapshot_id,revision)
@@ -244,10 +245,15 @@ class TestPublication(TestCampaign):
         self.product.standard_price=60
         c.action_check_publication_integrity()
         self.assertTrue(p.exception_ids.resolved_at)
+        self.product.standard_price=70
+        c.action_check_publication_integrity()
+        self.assertEqual(p.current_margin_exception_count,1)
         with patch('odoo.fields.Datetime.now',return_value=c.date_end+timedelta(seconds=1)):
             self.env['gt.markdown.campaign']._cron_reconcile_publications()
         self.assertEqual(c.state,'expired')
         self.assertTrue(p.publication_line_ids.generated_pricelist_item_id)
+        self.assertEqual(p.current_margin_exception_count,0)
+        self.assertTrue(all(p.exception_ids.mapped('resolved_at')))
 
     def test_p4_atomic_failure_after_rules(self):
         """P4-T85..88: injected native verification failure rolls back all evidence."""
@@ -470,12 +476,14 @@ class TestPublication(TestCampaign):
         c.action_check_publication_integrity()
         self.assertEqual(p.integrity_status,'attention')
         self.assertTrue(p.exception_ids.filtered(lambda e:e.exception_key=='native'))
+        self.assertEqual(p.publication_line_ids.rule_status,'modified')
         self.assertEqual(p.publication_line_ids.approved_fixed_price,80)
         self.assertEqual(c.state,'scheduled')
         super(PricelistItem,rule).write({'fixed_price':80})
         c.action_check_publication_integrity()
         self.assertEqual(p.integrity_status,'healthy')
         self.assertTrue(all(p.exception_ids.mapped('resolved_at')))
+        self.assertEqual(p.publication_line_ids.rule_status,'present')
 
     def test_p4_nonapproved_states_and_bad_configuration(self):
         """P4-T02..06,10,16,17: reject every non-approved state and unsupported basis."""
@@ -579,6 +587,7 @@ class TestPublication(TestCampaign):
         self.assertEqual(c.state,'scheduled')
         self.assertEqual(p.integrity_status,'attention')
         self.assertFalse(p.publication_line_ids.rule_removal_timestamp)
+        self.assertEqual(p.publication_line_ids.rule_status,'missing')
 
     def test_p4_benchmark_publication_100(self):
         """P4-T120: measured warm ORM publication, native verification and cancellation."""

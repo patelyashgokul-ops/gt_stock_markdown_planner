@@ -106,7 +106,8 @@ class Publication(models.Model):
         policy_cache = {}
         campaign_lines = {line.product_id.id: line for line in c.line_ids}
         for line in self.publication_line_ids:
-            issues = self._rule_errors(line)
+            rule_issues = self._rule_errors(line)
+            issues = list(rule_issues)
             p = line.product_id.with_company(self.company_id)
             if not p.active or not p.sale_ok:
                 issues.append('Product Unavailable')
@@ -118,7 +119,8 @@ class Publication(models.Model):
             if any(r.id != line.generated_rule_database_id and applies(r, p) and overlaps(r.date_start, r.date_end, self.approved_date_start, self.approved_date_end) for r in items):
                 issues.append('Publication Conflict')
             evidence_write(line, {'integrity_exception': '; '.join(issues) or False,
-                                  'current_unit_cost': p.standard_price})
+                                  'current_unit_cost': p.standard_price,
+                                  'rule_status': 'missing' if rule_issues == ['Missing Generated Rule'] else ('modified' if rule_issues else 'present')})
             if issues:
                 found['rule:%s' % line.id] = '; '.join(issues)
             cost = p.standard_price
@@ -131,6 +133,8 @@ class Publication(models.Model):
             floor = max(line.approved_minimum_margin, rule.minimum_margin_pct if rule else 0)
             margin = (line.approved_fixed_price - cost) / line.approved_fixed_price * 100 if finite(cost) and cost > 0 else 0
             evidence_write(line, {'current_gross_margin': margin})
+            if self.publication_status not in ('scheduled', 'active'):
+                continue  # Historical values stay visible; current pricing exposure ended.
             if not finite(cost) or cost <= 0:
                 found['cost:%s' % line.id] = 'Invalid Current Cost'
             elif margin + 1e-9 < floor:
@@ -187,7 +191,8 @@ class PublicationLine(models.Model):
     generated_rule_reference = fields.Char(required=True)
     rule_creation_timestamp = fields.Datetime()
     rule_removal_timestamp = fields.Datetime()
-    rule_status = fields.Selection([('present', 'Present'), ('removed', 'Removed by Cancellation')], default='present')
+    rule_status = fields.Selection([('present', 'Present'), ('missing', 'Unexpectedly Missing'),
+        ('modified', 'Unexpectedly Modified'), ('removed', 'Removed by Cancellation')], default='present')
     integrity_exception = fields.Text()
     current_unit_cost = fields.Float(digits=False)
     current_gross_margin = fields.Float()
@@ -345,6 +350,13 @@ class CampaignPublication(models.Model):
             evidence_write(p, {'publication_status': 'cancelled', 'cancelled_by_id': self.env.uid, 'cancelled_at': now, 'cancellation_reason': reason.strip()})
             self._set({'state': 'cancelled', 'cancelled_by_id': self.env.uid, 'cancellation_date': now, 'cancellation_reason': reason.strip()})
             self._audit('published_offer_cancelled', reason=reason.strip(), previous=previous, after={'rule_ids': ids})
+            closed = p.exception_ids.filtered(lambda e: not e.resolved_at and e.exception_key.startswith(('margin:', 'cost:')))
+            for exception in closed:
+                evidence_write(exception, {'resolved_at': now, 'last_checked_at': now})
+                self._audit('exception_resolved', reason='Offer cancelled; current pricing exposure closed: ' + exception.summary)
+            remaining = p.exception_ids.filtered(lambda e: not e.resolved_at)
+            evidence_write(p, {'integrity_status': 'attention' if remaining else 'healthy',
+                'last_exception_summary': '\n'.join(remaining.mapped('summary')) or False, 'last_integrity_check_at': now})
             self._close_activities()
             if self.planner_id.active and self.company_id in self.planner_id.company_ids:
                 self._activity(self.planner_id, 'Published markdown offer cancelled: ' + p.publication_reference)
@@ -467,7 +479,8 @@ class CampaignPublication(models.Model):
         data['pending_approval_count'] = data['submitted_count']
         data['approved_unpublished_campaign_count'] = data['approved_count']
         exceptions = self.publication_ids.exception_ids.filtered(lambda e: not e.resolved_at)
-        data['current_margin_violation_count'] = len(exceptions.filtered(lambda e: e.exception_key.startswith('margin:')))
+        data['current_margin_violation_count'] = len(exceptions.filtered(lambda e:
+            e.exception_key.startswith('margin:') and e.publication_id.publication_status in ('scheduled', 'active')))
         data['publication_integrity_exception_count'] = len(exceptions)
         data['upcoming_starts'] = [(c.id, fields.Datetime.to_string(c.date_start)) for c in self.filtered(lambda c: c.state == 'scheduled')]
         data['upcoming_expiries'] = [(c.id, fields.Datetime.to_string(c.date_end)) for c in self.filtered(lambda c: c.state in ('scheduled', 'active'))]
