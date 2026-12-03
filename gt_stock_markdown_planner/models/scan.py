@@ -125,6 +125,11 @@ class ScanWizard(models.TransientModel):
     def _build_results(self, timestamp):
         self.ensure_one()
         self._validate_inputs()
+        return self._calculate_results(timestamp)
+
+    def _calculate_results(self, timestamp):
+        """Private shared calculation service; callers must authorize and validate scope first."""
+        self.ensure_one()
         # Fix selected company as primary and sole allowed company for every stock/cost/price read.
         w = self.with_context({}, allowed_company_ids=self.company_id.ids).with_company(self.company_id)
         locations = w.env['stock.location'].with_context(active_test=False).search([
