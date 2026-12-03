@@ -41,3 +41,9 @@ access_publish_wizard,publish wizard,gt.markdown.publish.wizard,group_markdown_a
 scope_publish_wizard,publish wizard scope,gt.markdown.publish.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 access_cancel_wizard,cancel wizard,gt.markdown.cancel.wizard,group_markdown_approver,crud,
 scope_cancel_wizard,cancel wizard scope,gt.markdown.cancel.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
+access_inventory_snapshot_viewer,inventory snapshot reader,gt.markdown.inventory.snapshot,group_markdown_viewer,r,
+access_inventory_snapshot_planner,inventory snapshot refresh,gt.markdown.inventory.snapshot,group_markdown_planner,cru,
+scope_inventory_snapshot,inventory snapshot company,gt.markdown.inventory.snapshot,,crud,"[('company_id', 'in', company_ids)]"
+access_inventory_line_viewer,inventory line reader,gt.markdown.inventory.line,group_markdown_viewer,r,
+access_inventory_line_planner,inventory line refresh,gt.markdown.inventory.line,group_markdown_planner,crud,
+scope_inventory_line,inventory line company,gt.markdown.inventory.line,,crud,"[('company_id', 'in', company_ids)]"

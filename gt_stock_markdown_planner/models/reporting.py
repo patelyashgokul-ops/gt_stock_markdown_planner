@@ -106,6 +106,15 @@ class InventoryLine(models.Model):
 
 class CampaignAnalytics(models.Model):
     _inherit = 'gt.markdown.campaign'
+    report_publication_at = fields.Datetime(compute='_compute_publication_metadata', store=True, index=True)
+    report_publisher_id = fields.Many2one('res.users', compute='_compute_publication_metadata', store=True)
+
+    @api.depends('publication_ids.published_at', 'publication_ids.published_by_id')
+    def _compute_publication_metadata(self):
+        for c in self:
+            p = c.publication_ids[:1]
+            c.report_publication_at = p.published_at if p else False
+            c.report_publisher_id = p.published_by_id if p else False
 
     for name in TOTALS + ('original_profit', 'original_margin', 'proposed_margin', 'profit_reduction', 'margin_reduction'):
         locals()['report_' + name] = fields.Float(
@@ -130,6 +139,21 @@ class CampaignAnalytics(models.Model):
             data = aggregate(campaign._report_rows())
             for name, value in data.items():
                 campaign['report_' + name] = value
+
+
+class PublicationMarginReport(models.Model):
+    _inherit = 'gt.markdown.publication.line'
+    report_current_floor = fields.Float(related='current_margin_floor', aggregator=False)
+    report_margin_shortfall = fields.Float(compute='_compute_margin_reporting', aggregator=False)
+    report_margin_violation = fields.Boolean(compute='_compute_margin_reporting')
+    report_last_checked = fields.Datetime(related='publication_id.last_integrity_check_at')
+
+    @api.depends('current_margin_floor', 'current_gross_margin', 'publication_id.exception_ids.resolved_at')
+    def _compute_margin_reporting(self):
+        for line in self:
+            line.report_margin_shortfall = max(0, line.current_margin_floor-line.current_gross_margin)
+            line.report_margin_violation = any(not e.resolved_at and e.exception_key == 'margin:%s' % line.id
+                                               for e in line.publication_id.exception_ids)
 
 
 class Dashboard(models.AbstractModel):
