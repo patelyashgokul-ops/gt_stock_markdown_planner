@@ -31,3 +31,13 @@ access_validation_planner,validation planner,gt.markdown.validation.wizard,group
 access_validation_approver,validation approver,gt.markdown.validation.wizard,group_markdown_approver,crd,
 scope_validation,validation owner company,gt.markdown.validation.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
 
+access_publication_viewer,publication reader,gt.markdown.publication,group_markdown_viewer,r,
+scope_publication,publication company,gt.markdown.publication,,crud,"[('company_id', 'in', company_ids)]"
+access_publication_line_viewer,publication_line reader,gt.markdown.publication.line,group_markdown_viewer,r,
+scope_publication_line,publication_line company,gt.markdown.publication.line,,crud,"[('company_id', 'in', company_ids)]"
+access_publication_exception_viewer,publication_exception reader,gt.markdown.publication.exception,group_markdown_viewer,r,
+scope_publication_exception,publication_exception company,gt.markdown.publication.exception,,crud,"[('company_id', 'in', company_ids)]"
+access_publish_wizard,publish wizard,gt.markdown.publish.wizard,group_markdown_approver,crud,
+scope_publish_wizard,publish wizard scope,gt.markdown.publish.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
+access_cancel_wizard,cancel wizard,gt.markdown.cancel.wizard,group_markdown_approver,crud,
+scope_cancel_wizard,cancel wizard scope,gt.markdown.cancel.wizard,,crud,"[('company_id', 'in', company_ids), ('create_uid', '=', user.id)]"
