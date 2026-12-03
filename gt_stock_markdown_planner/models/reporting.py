@@ -189,12 +189,15 @@ class PublicationMarginReport(models.Model):
     report_margin_violation = fields.Boolean(compute='_compute_margin_reporting')
     report_last_checked = fields.Datetime(string='Margin Observation Timestamp', related='current_margin_checked_at')
 
-    @api.depends('current_margin_floor', 'current_gross_margin', 'publication_id.exception_ids.resolved_at')
+    @api.depends('current_margin_floor', 'current_gross_margin', 'publication_id.exception_ids.resolved_at',
+                 'publication_id.publication_status','publication_id.approved_date_end')
     def _compute_margin_reporting(self):
         for line in self:
             line.report_margin_shortfall = max(0, line.current_margin_floor-line.current_gross_margin)
-            line.report_margin_violation = any(not e.resolved_at and e.exception_key == 'margin:%s' % line.id
-                                               for e in line.publication_id.exception_ids)
+            line.report_margin_violation = bool(line.publication_id.publication_status in ('scheduled','active')
+                and line.publication_id.approved_date_end >= fields.Datetime.now()
+                and any(not e.resolved_at and e.exception_key == 'margin:%s' % line.id
+                        for e in line.publication_id.exception_ids))
 
 
 class PublicationExceptionReport(models.Model):
@@ -328,6 +331,17 @@ class Dashboard(models.AbstractModel):
     def _snapshot_domain(self, filters):
         return [(key, '=', filters[key] if key == 'minimum_age_days' else filters.get(key) or False) for key in
                 ('company_id', 'warehouse_id', 'pricelist_id', 'category_id', 'minimum_age_days')]
+
+    def _report_exceptions(self, campaigns, filters, now):
+        exceptions = self.env['gt.markdown.publication.exception'].search([
+            ('publication_id.campaign_id','in',campaigns.ids),('resolved_at','=',False)])
+        if filters.get('category_id'):
+            categories = self.env['product.category'].search([('id','child_of',filters['category_id'])])
+            exceptions = exceptions.filtered(lambda e: not e.report_product_id or e.report_product_id.categ_id in categories)
+        # Retain expired observation history, but do not call it current offer exposure.
+        return exceptions.filtered(lambda e: not e.exception_key.startswith(('margin:','cost:'))
+            or (e.publication_id.publication_status in ('scheduled','active')
+                and e.publication_id.approved_date_end >= now))
 
     def _current_input_reviews(self, campaigns, rows_by_campaign, snapshot, now):
         """Advisory differences, never approval or an implicit stock scan.
@@ -550,8 +564,7 @@ class Dashboard(models.AbstractModel):
                 profit=c.report_total_estimated_gross_profit, margin=c.report_proposed_margin,
                 waiting_hours=(now-c.submission_date).total_seconds()/3600 if c.submission_date else 0)
                 for c in records[:10]])
-        exceptions = self.env['gt.markdown.publication.exception'].search([
-            ('publication_id.campaign_id', 'in', list(ids)), ('resolved_at', '=', False)])
+        exceptions = self._report_exceptions(campaigns, filters, now)
         margin = exceptions.filtered(lambda e: e.exception_key.startswith('margin:'))
         integrity = exceptions - margin
         snapshot = self.env['gt.markdown.inventory.snapshot'].search(self._snapshot_domain(filters), limit=1)
@@ -610,8 +623,9 @@ class Dashboard(models.AbstractModel):
         elif target in ('margin', 'integrity'):
             campaigns = scoped.env[model].search(domain)
             model = 'gt.markdown.publication.exception'
-            domain = [('publication_id.campaign_id', 'in', campaigns.ids), ('resolved_at', '=', False),
-                      ('exception_key', '=like' if target=='margin' else 'not like', 'margin:%')]
+            exceptions = scoped._report_exceptions(campaigns,filters,now)
+            exceptions = exceptions.filtered(lambda e: e.exception_key.startswith('margin:') == (target=='margin'))
+            domain = [('id','in',exceptions.ids)]
         elif target in ('inventory', 'aging_inventory', 'eligible_inventory', 'stock_exceptions'):
             snapshot = scoped.env['gt.markdown.inventory.snapshot'].search(scoped._snapshot_domain(filters), limit=1)
             model = 'gt.markdown.inventory.line'

@@ -500,3 +500,46 @@ class TestReporting(TestCampaign):
         # New companies without reporting evidence can still be configured normally.
         self.other.currency_id=alternative
         self.assertEqual(self.other.currency_id,alternative)
+
+    def test_p5_current_inputs_require_revision_without_rewriting_estimates(self):
+        q = self.quant()
+        c = self.campaign()
+        service = self.service()
+        service.refresh_inventory(self.filters())
+        self.assertEqual(service.get_dashboard(self.filters())['requires_revision_count'],0)
+        activities = self.env['mail.activity'].search_count([])
+        self.product.standard_price = 65
+        data = service.get_dashboard(self.filters())
+        self.assertEqual(data['requires_revision_ids'],c.ids)
+        self.assertEqual(data['estimates']['total_estimated_clearance_revenue'],6400)
+        self.assertEqual(data['estimates']['total_estimated_gross_profit'],1600)
+        self.assertEqual(service.drilldown(self.filters(),'revision')['domain'],[('id','in',c.ids)])
+        self.product.standard_price = 60
+        self.assertEqual(service.get_dashboard(self.filters())['requires_revision_count'],0)
+        q.quantity = 40
+        service.refresh_inventory(self.filters())
+        self.assertEqual(service.get_dashboard(self.filters())['requires_revision_count'],1)
+        c.action_refresh_calculations()
+        data = service.get_dashboard(self.filters())
+        self.assertEqual(data['requires_revision_count'],0)
+        self.assertEqual(data['estimates']['total_estimated_clearance_revenue'],3200)
+        self.assertEqual(self.env['mail.activity'].search_count([]),activities)
+
+    def test_p5_fractional_campaign_totals_reconcile_exactly(self):
+        products = self.env['product.product'].create([dict(name='Small price %s'%i,is_storable=True,
+            standard_price=0.03,list_price=0.10,taxes_id=[Command.clear()]) for i in range(30)])
+        for product in products:
+            self.quant(product=product,qty=1)
+        c = self.campaign(product_ids=[Command.set(products.ids)])
+        expected = dict(total_original_retail_value=3.0,total_inventory_cost=0.9,
+            total_estimated_clearance_revenue=2.4,total_estimated_gross_profit=1.5,
+            total_estimated_markdown_value=0.6)
+        for approved in (False,True):
+            if approved:
+                c.action_submit()
+                c.with_user(self.approver).action_approve()
+            data = self.service().get_dashboard(self.filters())['estimates']
+            for key,value in expected.items():
+                self.assertEqual(c[key],value)
+                self.assertEqual(c['report_'+key],value)
+                self.assertEqual(data[key],value)
