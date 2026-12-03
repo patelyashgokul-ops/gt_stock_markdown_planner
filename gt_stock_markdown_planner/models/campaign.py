@@ -630,7 +630,7 @@ class CampaignLine(models.Model):
             if isinstance(old, (int, float)) and isinstance(new, (int, float)) and self._fields[key].type != 'many2one':
                 different = (self.uom_id.compare(old, new) if key in QUANTITIES else float_compare(old, new, precision_digits=8)) != 0
             else:
-                different = old != new
+                different = (old or False) != new
             if different:
                 changes.append('%s: previous %s; current %s' % (key, old, new))
         # Normal elapsed aging is allowed; a changed rule/quantity is material, timestamp alone is not.
