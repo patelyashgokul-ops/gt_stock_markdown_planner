@@ -3,7 +3,7 @@
     'author': 'Golok Technology',
     'version': '20.0.5.0.0',
     'summary': 'Plan aging stock markdowns, validate gross margins, approve clearance campaigns and publish scheduled pricelist offers.',
-    'description': 'Stock clearance planning with financial control. Configure policies, analyze estimated stock age, review gross margins, obtain independent approval and publish dated native pricelist offers. See README.md for installation, operating instructions and business limitations. Publisher listing design acceptance is pending.',
+    'description': 'Stock clearance planning with financial control. Configure policies, analyze estimated stock age, review gross margins, obtain independent approval and publish dated native pricelist offers. See README.md for installation, operating instructions and business limitations.',
     'category': 'Inventory/Sales',
     'license': 'OPL-1',
     'depends': ['stock', 'sale_management', 'mail', 'web'],
@@ -19,5 +19,6 @@
     'application': True, 'installable': True,
     'price': 129.00, 'currency': 'USD',
     'support': 'patelyash.gokul@gmail.com',
+    'live_test_url': 'https://mail.google.com/mail/?view=cm&fs=1&to=patelyash.gokul%40gmail.com&su=Schedule%20Demo%20-%20Stock%20Markdown%20Planner',
     'uninstall_hook': 'uninstall_hook',
 }
