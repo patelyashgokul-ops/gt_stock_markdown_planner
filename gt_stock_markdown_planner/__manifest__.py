@@ -16,6 +16,7 @@
         'gt_stock_markdown_planner/static/src/scss/markdown_dashboard.scss',
     ], 'web.assets_unit_tests': ['gt_stock_markdown_planner/static/tests/markdown_dashboard.test.js']},
     'demo': ['demo/policies.xml'],
+    'images': ['static/description/cover.png'],
     'application': True, 'installable': True,
     'price': 129.00, 'currency': 'USD',
     'support': 'patelyash.gokul@gmail.com',
